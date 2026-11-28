@@ -58,6 +58,7 @@ fn packaged_config_matches_the_runtime_config_defaults() {
     let config: SteelConfig = toml::from_str(DEFAULT_CONFIG).expect("default config parses");
     let RuntimeConfig {
         hud,
+        combat,
         max_players,
         view_distance,
         simulation_distance,
@@ -82,6 +83,7 @@ fn packaged_config_matches_the_runtime_config_defaults() {
     } = config.server.into_runtime_config();
     let defaults = RuntimeConfig::default();
     assert_eq!(hud, defaults.hud);
+    assert_eq!(combat, defaults.combat);
 
     assert_eq!(max_players, defaults.max_players);
     assert_eq!(view_distance, defaults.view_distance);

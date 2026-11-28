@@ -81,6 +81,7 @@ impl Player {
         }
         *self.advancements.lock() = old_player.advancements.lock().clone();
         *self.seen_credits.lock() = *old_player.seen_credits.lock();
+        *self.combat_profile.lock() = old_player.combat_profile();
         let residence = old_player.residence.lock().clone();
         *self.residence.lock() = residence;
 

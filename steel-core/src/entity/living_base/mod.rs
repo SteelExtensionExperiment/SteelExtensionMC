@@ -1729,12 +1729,29 @@ impl LivingEntityBase {
         amount: f32,
         bypasses_cooldown: bool,
     ) -> Option<(bool, f32)> {
+        self.apply_damage_cooldown_with_max(
+            amount,
+            bypasses_cooldown,
+            crate::combat::DEFAULT_MAX_NO_DAMAGE_TICKS,
+        )
+    }
+
+    /// Applies hurt cooldown bookkeeping using a custom `max_no_damage_ticks` window.
+    pub fn apply_damage_cooldown_with_max(
+        &self,
+        amount: f32,
+        bypasses_cooldown: bool,
+        max_no_damage_ticks: i32,
+    ) -> Option<(bool, f32)> {
         let mut state = self.state.lock();
         if state.death_processed {
             return None;
         }
 
-        if state.invulnerable_time > 10 && !bypasses_cooldown {
+        let max_ticks = max_no_damage_ticks.max(0);
+        let threshold = max_ticks / 2;
+
+        if state.invulnerable_time > threshold && !bypasses_cooldown {
             if amount <= state.last_hurt {
                 return None;
             }
@@ -1743,7 +1760,7 @@ impl LivingEntityBase {
             Some((false, effective))
         } else {
             state.last_hurt = amount;
-            state.invulnerable_time = 20;
+            state.invulnerable_time = max_ticks;
             Some((true, amount))
         }
     }
