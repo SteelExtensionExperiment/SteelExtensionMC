@@ -21,6 +21,7 @@ use text_components::TextComponent;
 use toml::map::Map;
 
 use crate::chunk_saver::registry::WorldStorageRegistry;
+use crate::combat::CombatConfig;
 use crate::player::hud::HudPolicy;
 use crate::world::template::WorldTemplate;
 use crate::worldgen::registry::{ValidatedWorldGeneratorConfig, WorldGeneratorRegistry};
@@ -59,6 +60,8 @@ pub const fn validate_login_security(
 pub struct RuntimeConfig {
     /// Owner-controlled composition of extension HUD contributions.
     pub hud: HudPolicy,
+    /// Server-wide combat profile defaults and cross-style policy.
+    pub combat: CombatConfig,
     /// The maximum number of players that can be on the server at once.
     pub max_players: u32,
     /// The view distance of the server.
@@ -109,6 +112,7 @@ impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
             hud: HudPolicy::default(),
+            combat: CombatConfig::default(),
             max_players: 20,
             view_distance: 10,
             simulation_distance: 10,

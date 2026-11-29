@@ -2,6 +2,7 @@
 
 pub mod advancement;
 mod clear;
+mod combat_profile;
 mod damage;
 mod defaultgamemode;
 mod difficulty;
@@ -81,6 +82,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.declare_permission(perms::METADATA_PERMISSION)?;
     builder.register(advancement::registration())?;
     builder.register(clear::registration())?;
+    builder.register(combat_profile::registration())?;
     builder.register(operator::deop_registration())?;
     builder.register(damage::registration())?;
     builder.register(defaultgamemode::registration())?;

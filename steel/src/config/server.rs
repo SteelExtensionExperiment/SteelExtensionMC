@@ -35,6 +35,9 @@ pub struct ServerConfig {
     /// Owner-controlled extension HUD layout and data bindings.
     #[serde(default)]
     pub hud: steel_core::player::hud::HudPolicy,
+    /// Server-wide combat profile defaults and cross-style policy.
+    #[serde(default)]
+    pub combat: steel_core::combat::CombatConfig,
     /// Combined extension resource pack delivery.
     #[serde(default)]
     pub resource_pack: super::ResourcePackConfig,
@@ -98,6 +101,7 @@ impl ServerConfig {
     pub fn into_runtime_config(self) -> RuntimeConfig {
         RuntimeConfig {
             hud: self.hud,
+            combat: self.combat,
             max_players: self.max_players,
             view_distance: self.view_distance,
             simulation_distance: self.simulation_distance,

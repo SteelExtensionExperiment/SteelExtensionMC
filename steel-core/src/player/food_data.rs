@@ -189,6 +189,20 @@ impl FoodData {
         current_health: f32,
         max_health: f32,
     ) -> FoodTickResult {
+        self.tick_with_legacy_regen(difficulty, natural_regen, current_health, max_health, false)
+    }
+
+    /// Runs one tick of the hunger system, optionally using MC 1.8.8 regeneration rules
+    /// (no saturation fast-regen and `3.0` exhaustion per heal).
+    #[must_use]
+    pub fn tick_with_legacy_regen(
+        &mut self,
+        difficulty: Difficulty,
+        natural_regen: bool,
+        current_health: f32,
+        max_health: f32,
+        legacy_regen: bool,
+    ) -> FoodTickResult {
         if self.exhaustion_level > EXHAUSTION_DROP {
             self.exhaustion_level -= EXHAUSTION_DROP;
 
@@ -202,8 +216,13 @@ impl FoodData {
         let food = self.food_level;
         let is_hurt = current_health > 0.0 && current_health < max_health;
 
-        // Fast regen
-        if natural_regen && self.saturation_level > 0.0 && is_hurt && food >= MAX_FOOD_LEVEL {
+        // Fast regen (modern only; MC 1.8.8 only had 80-tick slow regen).
+        if !legacy_regen
+            && natural_regen
+            && self.saturation_level > 0.0
+            && is_hurt
+            && food >= MAX_FOOD_LEVEL
+        {
             self.tick_timer += 1;
 
             if self.tick_timer >= HEALTH_TICK_COUNT_SATURATED {
@@ -224,7 +243,11 @@ impl FoodData {
                 self.tick_timer = 0;
                 return FoodTickResult::Heal {
                     amount: 1.0,
-                    exhaustion: EXHAUSTION_HEAL,
+                    exhaustion: if legacy_regen {
+                        crate::combat::CLASSIC_REGEN_EXHAUSTION
+                    } else {
+                        EXHAUSTION_HEAL
+                    },
                 };
             }
         }
@@ -303,8 +326,15 @@ impl Player {
         let current_health = self.get_health();
         let max_health = self.get_max_health();
 
+        let legacy_regen = self.combat_profile().legacy_regen;
         let mut food = self.food_data.lock();
-        let result = food.tick(difficulty, natural_regen, current_health, max_health);
+        let result = food.tick_with_legacy_regen(
+            difficulty,
+            natural_regen,
+            current_health,
+            max_health,
+            legacy_regen,
+        );
 
         match result {
             FoodTickResult::Heal { amount, exhaustion } => {
