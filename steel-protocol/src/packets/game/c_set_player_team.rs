@@ -53,34 +53,37 @@ pub enum TeamCollisionRule {
 }
 
 /// Team parameters sent when creating or updating a scoreboard team.
+///
+/// Field order follows MC 26.3 `ClientboundSetPlayerTeamPacket.Parameters.STREAM_CODEC`:
+/// `display_name`, `prefix`, `suffix`, `nametag_visibility`, `collision_rule`, `color`, `options`.
 #[derive(Debug, Clone)]
 pub struct TeamParameters {
     /// Team display name.
     pub display_name: TextComponent,
-    /// Bitflags: `0x01` = friendly fire, `0x02` = see friendly invisibles.
-    pub options: i8,
-    /// Name tag visibility rule.
-    pub nametag_visibility: TeamVisibility,
-    /// Entity collision rule.
-    pub collision_rule: TeamCollisionRule,
-    /// Vanilla `ChatFormatting` ordinal (`21` = reset).
-    pub color: i32,
     /// Member name prefix.
     pub prefix: TextComponent,
     /// Member name suffix.
     pub suffix: TextComponent,
+    /// Name tag visibility rule.
+    pub nametag_visibility: TeamVisibility,
+    /// Entity collision rule.
+    pub collision_rule: TeamCollisionRule,
+    /// Optional vanilla `TeamColor` ordinal (`0..=15`), or `None` for uncolored.
+    pub color: Option<i32>,
+    /// Bitflags: `0x01` = friendly fire, `0x02` = see friendly invisibles.
+    pub options: i8,
 }
 
 impl Default for TeamParameters {
     fn default() -> Self {
         Self {
             display_name: TextComponent::plain(""),
-            options: 0x01,
-            nametag_visibility: TeamVisibility::Always,
-            collision_rule: TeamCollisionRule::Always,
-            color: 21,
             prefix: TextComponent::plain(""),
             suffix: TextComponent::plain(""),
+            nametag_visibility: TeamVisibility::Always,
+            collision_rule: TeamCollisionRule::Always,
+            color: None,
+            options: 0x01,
         }
     }
 }
@@ -88,12 +91,18 @@ impl Default for TeamParameters {
 impl WriteTo for TeamParameters {
     fn write(&self, writer: &mut impl Write) -> Result<()> {
         self.display_name.write(writer)?;
-        self.options.write(writer)?;
+        self.prefix.write(writer)?;
+        self.suffix.write(writer)?;
         VarInt(self.nametag_visibility as i32).write(writer)?;
         VarInt(self.collision_rule as i32).write(writer)?;
-        VarInt(self.color).write(writer)?;
-        self.prefix.write(writer)?;
-        self.suffix.write(writer)
+        match self.color {
+            Some(color) => {
+                true.write(writer)?;
+                VarInt(color).write(writer)?;
+            }
+            None => false.write(writer)?,
+        }
+        self.options.write(writer)
     }
 }
 
