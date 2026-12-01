@@ -151,6 +151,14 @@ pub(crate) fn register_item(
     Ok(())
 }
 
+pub(crate) fn register_food_exhaustion_rule(
+    registry: &mut Registry,
+    key: &str,
+) -> Result<(), String> {
+    let key = key.parse::<Identifier>().map_err(str::to_owned)?;
+    registry.game_rules.register_food_exhaustion_rule(key)
+}
+
 fn prepare_item(
     registry: &Registry,
     definition: ItemDefinition,

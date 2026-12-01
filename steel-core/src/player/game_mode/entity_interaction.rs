@@ -129,6 +129,8 @@ impl Player {
         }
 
         *last_item = main_hand_item;
+        drop(last_item);
+        self.ensure_held_sword_blocking_synced();
     }
 
     pub(crate) fn reset_attack_strength_ticker(&self) {
@@ -485,6 +487,15 @@ impl Player {
             return false;
         }
 
+        let Some((attacker_profile, victim_profile)) = crate::combat::resolve_combat_profiles(
+            self.combat_profile(),
+            entity.as_player().map(Player::combat_profile),
+            self.config.combat.mixed_policy,
+        ) else {
+            return false;
+        };
+        let is_classic = attacker_profile.is_classic();
+
         let attacking_item = self.weapon_item();
         let (attack_damage, attack_speed, attack_knockback) = {
             let attributes = self.attributes().lock();
@@ -494,9 +505,12 @@ impl Player {
                 attributes.required_value(vanilla_attributes::ATTACK_KNOCKBACK),
             )
         };
-        let attack_strength_delay = Self::attack_strength_delay_from_speed(attack_speed);
-        let attack_strength_scale =
-            self.attack_strength_scale_for_delay(0.5, attack_strength_delay);
+        let attack_strength_scale = if is_classic {
+            1.0
+        } else {
+            let attack_strength_delay = Self::attack_strength_delay_from_speed(attack_speed);
+            self.attack_strength_scale_for_delay(0.5, attack_strength_delay)
+        };
         let damage_source = self.attack_damage_source(&attacking_item);
         let enchantment_context = EnchantmentDamageContext::new(
             entity.entity_type(),
@@ -520,25 +534,30 @@ impl Player {
             return false;
         }
 
-        let full_strength_attack = attack_strength_scale > FULL_ATTACK_STRENGTH_SCALE_THRESHOLD;
-        let knockback_attack = self.is_sprinting() && full_strength_attack;
-        if knockback_attack {
+        let full_strength_attack =
+            is_classic || attack_strength_scale > FULL_ATTACK_STRENGTH_SCALE_THRESHOLD;
+        let sprint_kb_allowed =
+            !attacker_profile.knockback.require_sprint_reset || self.consume_sprint_knockback();
+        let knockback_attack = self.is_sprinting() && full_strength_attack && sprint_kb_allowed;
+        if knockback_attack && !is_classic {
             self.play_attack_sound(&sound_events::ENTITY_PLAYER_ATTACK_KNOCKBACK);
         }
         base_damage += ITEM_BEHAVIORS
             .get_behavior(attacking_item.item())
             .get_attack_damage_bonus(self.as_ref(), entity, base_damage, &damage_source);
-        let critical_attack = full_strength_attack && self.can_critical_attack(entity);
+        let critical_attack =
+            full_strength_attack && self.can_critical_attack_for_profile(entity, is_classic);
         if critical_attack {
             base_damage *= CRITICAL_ATTACK_DAMAGE_MULTIPLIER;
         }
         let total_damage = base_damage + magic_boost;
-        let sweep_attack = self.is_sweep_attack(
-            &attacking_item,
-            full_strength_attack,
-            critical_attack,
-            knockback_attack,
-        );
+        let sweep_attack = !is_classic
+            && self.is_sweep_attack(
+                &attacking_item,
+                full_strength_attack,
+                critical_attack,
+                knockback_attack,
+            );
 
         let old_entity_living_health = entity
             .as_living_entity()
@@ -551,8 +570,11 @@ impl Player {
         let was_hurt = entity.hurt(&target_world, &damage_source, total_damage);
         if was_hurt {
             let sprint_knockback = if knockback_attack { 0.5 } else { 0.0 };
-            self.cause_extra_knockback(
+            crate::combat::apply_attack_knockback(
+                self,
                 entity,
+                &attacker_profile,
+                &victim_profile,
                 Self::get_knockback(attack_knockback, &attacking_item, &enchantment_context)
                     + sprint_knockback,
                 old_movement,
@@ -562,12 +584,20 @@ impl Player {
             }
             let visual_kind =
                 AttackVisualKind::melee(critical_attack, sweep_attack, full_strength_attack);
-            self.attack_visual_effects(entity, visual_kind, magic_boost);
+            self.attack_visual_effects_for_profile(entity, visual_kind, magic_boost, is_classic);
             self.set_last_hurt_mob(Some(target));
             self.item_attack_interaction(target, attacking_item, &damage_source, true);
-            self.damage_stats_and_hearts(entity, old_entity_living_health);
-            self.cause_food_exhaustion(food_constants::EXHAUSTION_ATTACK);
-        } else {
+            self.damage_stats_and_hearts_for_profile(
+                entity,
+                old_entity_living_health,
+                !is_classic,
+            );
+            self.cause_food_exhaustion(if is_classic {
+                crate::combat::CLASSIC_ATTACK_EXHAUSTION
+            } else {
+                food_constants::EXHAUSTION_ATTACK
+            });
+        } else if !is_classic {
             self.play_attack_sound(&sound_events::ENTITY_PLAYER_ATTACK_NODAMAGE);
         }
 
@@ -576,7 +606,7 @@ impl Player {
         was_hurt
     }
 
-    fn can_critical_attack(&self, target: &dyn Entity) -> bool {
+    fn can_critical_attack_for_profile(&self, target: &dyn Entity, allow_sprinting: bool) -> bool {
         self.fall_distance() > 0.0
             && !self.on_ground()
             && !self.on_climbable()
@@ -584,7 +614,7 @@ impl Player {
             && !self.is_mobility_restricted()
             && !self.is_passenger()
             && target.as_living_entity().is_some()
-            && !self.is_sprinting()
+            && (allow_sprinting || !self.is_sprinting())
     }
 
     fn is_mobility_restricted(&self) -> bool {
@@ -694,17 +724,31 @@ impl Player {
     }
 
     fn attack_visual_effects(&self, target: &dyn Entity, kind: AttackVisualKind, magic_boost: f32) {
+        self.attack_visual_effects_for_profile(target, kind, magic_boost, false);
+    }
+
+    fn attack_visual_effects_for_profile(
+        &self,
+        target: &dyn Entity,
+        kind: AttackVisualKind,
+        magic_boost: f32,
+        is_classic: bool,
+    ) {
         match kind {
             AttackVisualKind::Critical => {
-                self.play_attack_sound(&sound_events::ENTITY_PLAYER_ATTACK_CRIT);
+                if !is_classic {
+                    self.play_attack_sound(&sound_events::ENTITY_PLAYER_ATTACK_CRIT);
+                }
                 self.send_to_tracking_players_and_self(CAnimate::critical_hit(target.id()));
             }
             AttackVisualKind::Normal { full_strength } => {
-                self.play_attack_sound(if full_strength {
-                    &sound_events::ENTITY_PLAYER_ATTACK_STRONG
-                } else {
-                    &sound_events::ENTITY_PLAYER_ATTACK_WEAK
-                });
+                if !is_classic {
+                    self.play_attack_sound(if full_strength {
+                        &sound_events::ENTITY_PLAYER_ATTACK_STRONG
+                    } else {
+                        &sound_events::ENTITY_PLAYER_ATTACK_WEAK
+                    });
+                }
             }
             AttackVisualKind::Sweep | AttackVisualKind::Stab => {}
         }
@@ -883,7 +927,7 @@ impl Player {
             return;
         }
 
-        if self.cannot_attack_with_item(&main_hand_item, 5) {
+        if !self.combat_profile().is_classic() && self.cannot_attack_with_item(&main_hand_item, 5) {
             return;
         }
 
@@ -968,6 +1012,15 @@ impl Player {
 
     /// Awards stats and sends particles when an entity gets attacked by this player.
     pub fn damage_stats_and_hearts(&self, entity: &dyn Entity, old_entity_living_health: f32) {
+        self.damage_stats_and_hearts_for_profile(entity, old_entity_living_health, true);
+    }
+
+    fn damage_stats_and_hearts_for_profile(
+        &self,
+        entity: &dyn Entity,
+        old_entity_living_health: f32,
+        send_heart_particles: bool,
+    ) {
         const PARTICLES_PER_HEALTH: f32 = 0.5;
         const PARTICLE_SPREAD_XZ: f64 = 0.1;
         const PARTICLE_SPEED: f64 = 0.2;
@@ -979,6 +1032,9 @@ impl Player {
                 round_f32(actual_damage * 10.0),
             );
 
+            if !send_heart_particles {
+                return;
+            }
             let count = (actual_damage * 0.5).round() as i32;
             let offset = DVec3::new(
                 0.0,

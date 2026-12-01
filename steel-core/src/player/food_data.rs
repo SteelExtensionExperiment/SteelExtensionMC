@@ -3,8 +3,8 @@
 //! Manages food level, saturation, and exhaustion — the three values that
 //! control natural health regeneration and starvation damage.
 
-use steel_registry::vanilla_damage_types;
 use steel_registry::vanilla_game_rules::NATURAL_HEALTH_REGENERATION;
+use steel_registry::{REGISTRY, vanilla_damage_types};
 use steel_utils::types::Difficulty;
 
 use crate::entity::LivingEntity;
@@ -189,21 +189,59 @@ impl FoodData {
         current_health: f32,
         max_health: f32,
     ) -> FoodTickResult {
+        self.tick_with_legacy_regen(difficulty, natural_regen, current_health, max_health, false)
+    }
+
+    /// Runs one tick of the hunger system, optionally using MC 1.8.8 regeneration rules
+    /// (no saturation fast-regen and `3.0` exhaustion per heal).
+    #[must_use]
+    pub fn tick_with_legacy_regen(
+        &mut self,
+        difficulty: Difficulty,
+        natural_regen: bool,
+        current_health: f32,
+        max_health: f32,
+        legacy_regen: bool,
+    ) -> FoodTickResult {
+        self.process_exhaustion(difficulty);
+        self.tick_regeneration_and_starvation(
+            difficulty,
+            natural_regen,
+            current_health,
+            max_health,
+            legacy_regen,
+        )
+    }
+
+    fn process_exhaustion(&mut self, difficulty: Difficulty) {
         if self.exhaustion_level > EXHAUSTION_DROP {
             self.exhaustion_level -= EXHAUSTION_DROP;
-
             if self.saturation_level > 0.0 {
                 self.saturation_level = (self.saturation_level - 1.0).max(0.0);
             } else if difficulty != Difficulty::Peaceful {
                 self.food_level = (self.food_level - 1).max(0);
             }
         }
+    }
 
+    fn tick_regeneration_and_starvation(
+        &mut self,
+        difficulty: Difficulty,
+        natural_regen: bool,
+        current_health: f32,
+        max_health: f32,
+        legacy_regen: bool,
+    ) -> FoodTickResult {
         let food = self.food_level;
         let is_hurt = current_health > 0.0 && current_health < max_health;
 
-        // Fast regen
-        if natural_regen && self.saturation_level > 0.0 && is_hurt && food >= MAX_FOOD_LEVEL {
+        // Fast regen (modern only; MC 1.8.8 only had 80-tick slow regen).
+        if !legacy_regen
+            && natural_regen
+            && self.saturation_level > 0.0
+            && is_hurt
+            && food >= MAX_FOOD_LEVEL
+        {
             self.tick_timer += 1;
 
             if self.tick_timer >= HEALTH_TICK_COUNT_SATURATED {
@@ -224,7 +262,11 @@ impl FoodData {
                 self.tick_timer = 0;
                 return FoodTickResult::Heal {
                     amount: 1.0,
-                    exhaustion: EXHAUSTION_HEAL,
+                    exhaustion: if legacy_regen {
+                        crate::combat::CLASSIC_REGEN_EXHAUSTION
+                    } else {
+                        EXHAUSTION_HEAL
+                    },
                 };
             }
         }
@@ -298,17 +340,36 @@ impl Player {
     /// Ticks food exhaustion, food-based healing, and starvation.
     pub(super) fn tick_food_data(&self) {
         let world = self.get_world();
-        let difficulty = world.level_data.read().data().difficulty;
-        let natural_regen = world.get_game_rule(&NATURAL_HEALTH_REGENERATION);
+        let level_data = world.level_data.read();
+        let difficulty = level_data.data().difficulty;
+        let natural_regen =
+            world.get_game_rule_with_guard(&NATURAL_HEALTH_REGENERATION, &level_data);
+        let exhaustion_enabled = REGISTRY
+            .game_rules
+            .food_exhaustion_rule()
+            .is_none_or(|rule| world.get_game_rule_with_guard(rule, &level_data));
+        drop(level_data);
         let current_health = self.get_health();
         let max_health = self.get_max_health();
 
+        let legacy_regen = self.combat_profile().legacy_regen;
         let mut food = self.food_data.lock();
-        let result = food.tick(difficulty, natural_regen, current_health, max_health);
+        if exhaustion_enabled {
+            food.process_exhaustion(difficulty);
+        }
+        let result = food.tick_regeneration_and_starvation(
+            difficulty,
+            natural_regen,
+            current_health,
+            max_health,
+            legacy_regen,
+        );
 
         match result {
             FoodTickResult::Heal { amount, exhaustion } => {
-                food.add_exhaustion(exhaustion);
+                if exhaustion_enabled {
+                    food.add_exhaustion(exhaustion);
+                }
 
                 drop(food);
                 self.heal(amount);
@@ -326,9 +387,16 @@ impl Player {
         }
     }
 
-    /// Adds food exhaustion, gated by invulnerability.
+    /// Adds food exhaustion if permitted by the player and world's settings.
     pub fn cause_food_exhaustion(&self, amount: f32) {
-        if !self.abilities.lock().invulnerable {
+        if self.abilities.lock().invulnerable {
+            return;
+        }
+        if REGISTRY
+            .game_rules
+            .food_exhaustion_rule()
+            .is_none_or(|rule| self.get_world().get_game_rule(rule))
+        {
             self.food_data.lock().add_exhaustion(amount);
         }
     }

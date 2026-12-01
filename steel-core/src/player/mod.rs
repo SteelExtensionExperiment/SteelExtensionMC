@@ -6,6 +6,7 @@ pub mod bot;
 pub mod chat;
 pub mod chunk_sender;
 pub(crate) mod client_blocks;
+mod combat_profile;
 /// This module contains the `PlayerConnection` trait that abstracts network connections.
 pub mod connection;
 mod container_counter;
@@ -61,7 +62,7 @@ pub(crate) use session::PlayerSessionId;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use sleep_state::PlayerSleepState;
 use std::ptr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use steel_math::{RAD_TO_DEG_F64, round_f32, round_f64, trig};
@@ -191,6 +192,12 @@ pub struct Player {
     pub(crate) server: Weak<Server>,
     /// Runtime configuration shared with the server.
     pub(crate) config: Arc<RuntimeConfig>,
+    /// Active per-player combat profile (Modern vs. Classic 1.8 mechanics).
+    pub(crate) combat_profile: SyncMutex<crate::combat::CombatProfile>,
+    /// Tracks whether the player has reset sprint since their last sprint-knockback hit (W-tap).
+    pub(crate) sprint_knockback_ready: AtomicBool,
+    /// Tracks whether the client currently has the no-collision scoreboard team active.
+    pub(crate) collision_team_synced: AtomicBool,
 
     /// Common entity fields (id, uuid, position, rotation, removal, callback).
     base: EntityBase,
@@ -605,6 +612,9 @@ impl Player {
 
             world: ArcSwap::new(world),
             server,
+            combat_profile: SyncMutex::new(config.combat.default_profile()),
+            sprint_knockback_ready: AtomicBool::new(true),
+            collision_team_synced: AtomicBool::new(false),
             config,
             base: EntityBase::with_uuid(
                 entity_id,

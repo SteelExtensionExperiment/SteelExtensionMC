@@ -296,6 +296,7 @@ impl Player {
         self.send_packet(world.initialize_border_packet());
         self.send_default_spawn_position(world);
         self.send_weather_sync(world);
+        self.sync_combat_profile_on_spawn();
     }
 
     fn send_time_sync(&self, world: &World) {

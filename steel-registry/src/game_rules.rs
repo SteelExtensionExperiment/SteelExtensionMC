@@ -290,6 +290,7 @@ pub type ErasedGameRuleRef = &'static dyn ErasedGameRule;
 pub struct GameRuleRegistry {
     game_rules_by_id: Vec<ErasedGameRuleRef>,
     game_rules_by_key: FxHashMap<Identifier, usize>,
+    food_exhaustion_rule: Option<GameRuleRef<bool>>,
     allows_registering: bool,
 }
 
@@ -299,6 +300,7 @@ impl GameRuleRegistry {
         Self {
             game_rules_by_id: Vec::new(),
             game_rules_by_key: FxHashMap::default(),
+            food_exhaustion_rule: None,
             allows_registering: true,
         }
     }
@@ -318,6 +320,42 @@ impl GameRuleRegistry {
         self.game_rules_by_key.insert(rule.key().clone(), id);
         self.game_rules_by_id.push(rule);
         id
+    }
+
+    /// Registers the optional rule controlling whether players accrue and spend exhaustion.
+    pub fn register_food_exhaustion_rule(&mut self, key: Identifier) -> Result<(), String> {
+        if !self.allows_registering {
+            return Err("game rule registration has already finished".into());
+        }
+        if key.namespace == Identifier::VANILLA_NAMESPACE
+            || !Identifier::validate(&key.namespace, &key.path)
+        {
+            return Err(format!(
+                "invalid custom food exhaustion game rule key {key}"
+            ));
+        }
+        if let Some(rule) = self.food_exhaustion_rule {
+            return Err(format!(
+                "food exhaustion is already controlled by {}",
+                rule.key()
+            ));
+        }
+        if self.game_rules_by_key.contains_key(&key) {
+            return Err(format!("game rule {key} is already registered"));
+        }
+        let rule = Box::leak(Box::new(GameRule::boolean(
+            key,
+            GameRuleCategory::Player,
+            true,
+        )));
+        self.register(rule);
+        self.food_exhaustion_rule = Some(rule);
+        Ok(())
+    }
+
+    #[must_use]
+    pub const fn food_exhaustion_rule(&self) -> Option<GameRuleRef<bool>> {
+        self.food_exhaustion_rule
     }
 
     pub const fn freeze(&mut self) {

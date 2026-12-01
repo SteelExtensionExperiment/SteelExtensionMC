@@ -3,7 +3,9 @@ use super::events::{parse_text, player_id};
 use crate::{
     ApiResult, GameMode, PlayerId,
     events::Location,
-    players::{MetadataKind, MetadataValue, PermissionValue},
+    players::{
+        CombatProfile, CombatStyle, KnockbackConfig, MetadataKind, MetadataValue, PermissionValue,
+    },
 };
 use glam::DVec3;
 use stabby::{string::String as ApiString, vec::Vec as ApiVec};
@@ -111,6 +113,100 @@ pub(crate) fn set_health(server: &CoreServer, id: PlayerId, health: f32) -> Resu
         return Err("health must be finite".into());
     }
     find(server, id)?.set_health(health);
+    Ok(())
+}
+
+fn core_to_api_combat_profile(profile: steel_core::combat::CombatProfile) -> CombatProfile {
+    CombatProfile {
+        knockback: KnockbackConfig {
+            friction: profile.knockback.friction,
+            horizontal: profile.knockback.horizontal,
+            vertical: profile.knockback.vertical,
+            vertical_limit: profile.knockback.vertical_limit,
+            extra_horizontal: profile.knockback.extra_horizontal,
+            extra_vertical: profile.knockback.extra_vertical,
+            velocity_inheritance: profile.knockback.velocity_inheritance,
+            attacker_slowdown_factor: profile.knockback.attacker_slowdown_factor,
+            air_vertical_kb: profile.knockback.air_vertical_kb,
+            sync_attacker_slowdown: profile.knockback.sync_attacker_slowdown,
+            require_sprint_reset: profile.knockback.require_sprint_reset,
+        },
+        max_no_damage_ticks: profile.max_no_damage_ticks,
+        style: match profile.style {
+            steel_core::combat::CombatStyle::Modern => CombatStyle::Modern,
+            steel_core::combat::CombatStyle::Classic => CombatStyle::Classic,
+        },
+        disable_collision: profile.disable_collision,
+        auto_sword_blocking: profile.auto_sword_blocking,
+        legacy_regen: profile.legacy_regen,
+        legacy_combat_damage: profile.legacy_combat_damage,
+    }
+}
+
+fn api_to_core_combat_profile(
+    profile: CombatProfile,
+) -> Result<steel_core::combat::CombatProfile, String> {
+    let kb = profile.knockback;
+    if !kb.friction.is_finite()
+        || kb.friction <= 0.0
+        || !kb.horizontal.is_finite()
+        || !kb.vertical.is_finite()
+        || !kb.vertical_limit.is_finite()
+        || !kb.extra_horizontal.is_finite()
+        || !kb.extra_vertical.is_finite()
+        || !kb.velocity_inheritance.is_finite()
+        || !kb.attacker_slowdown_factor.is_finite()
+    {
+        return Err("knockback values must be finite and friction must be positive".into());
+    }
+    if profile.max_no_damage_ticks < 0 {
+        return Err("max_no_damage_ticks must be non-negative".into());
+    }
+    Ok(steel_core::combat::CombatProfile {
+        style: match profile.style {
+            CombatStyle::Modern => steel_core::combat::CombatStyle::Modern,
+            CombatStyle::Classic => steel_core::combat::CombatStyle::Classic,
+        },
+        knockback: steel_core::combat::KnockbackConfig {
+            friction: kb.friction,
+            horizontal: kb.horizontal,
+            vertical: kb.vertical,
+            vertical_limit: kb.vertical_limit,
+            extra_horizontal: kb.extra_horizontal,
+            extra_vertical: kb.extra_vertical,
+            air_vertical_kb: kb.air_vertical_kb,
+            velocity_inheritance: kb.velocity_inheritance,
+            attacker_slowdown_factor: kb.attacker_slowdown_factor,
+            sync_attacker_slowdown: kb.sync_attacker_slowdown,
+            require_sprint_reset: kb.require_sprint_reset,
+        },
+        max_no_damage_ticks: profile.max_no_damage_ticks,
+        disable_collision: profile.disable_collision,
+        auto_sword_blocking: profile.auto_sword_blocking,
+        legacy_regen: profile.legacy_regen,
+        legacy_combat_damage: profile.legacy_combat_damage,
+    })
+}
+
+pub(crate) fn combat_profile(
+    server: &CoreServer,
+    id: PlayerId,
+) -> Result<CombatProfile, String> {
+    with_player(server, id, |p| core_to_api_combat_profile(p.combat_profile()))
+}
+
+pub(crate) fn set_combat_profile(
+    server: &CoreServer,
+    id: PlayerId,
+    profile: CombatProfile,
+) -> Result<(), String> {
+    let core_profile = api_to_core_combat_profile(profile)?;
+    find(server, id)?.set_combat_profile(core_profile);
+    Ok(())
+}
+
+pub(crate) fn reset_combat_profile(server: &CoreServer, id: PlayerId) -> Result<(), String> {
+    find(server, id)?.reset_combat_profile();
     Ok(())
 }
 
