@@ -782,9 +782,13 @@ pub trait LivingEntity: Entity {
             damage = f32::MAX;
         }
 
+        let max_no_damage_ticks = self.as_player().map_or(
+            crate::combat::DEFAULT_MAX_NO_DAMAGE_TICKS,
+            |player| player.combat_profile().max_no_damage_ticks,
+        );
         let Some((took_full_damage, effective_amount)) = self
             .living_base()
-            .apply_damage_cooldown(damage, source.bypasses_cooldown())
+            .apply_damage_cooldown_with_max(damage, source.bypasses_cooldown(), max_no_damage_ticks)
         else {
             return false;
         };
@@ -935,6 +939,12 @@ pub trait LivingEntity: Entity {
         fully_blocked: bool,
     ) {
         if fully_blocked {
+            return;
+        }
+        if defender.as_player().is_some_and(|player| {
+            let profile = player.combat_profile();
+            profile.is_classic() && profile.auto_sword_blocking
+        }) {
             return;
         }
         let position = self.position();
@@ -1216,6 +1226,12 @@ pub trait LivingEntity: Entity {
     /// Applies knockback velocity in the direction (`xd`, `zd`), scaled by
     /// `power` and reduced by knockback resistance.
     fn knockback(&self, mut power: f64, mut xd: f64, mut zd: f64) {
+        if let Some(player) = self.as_player() {
+            let profile = player.combat_profile();
+            crate::combat::receive_knockback(player, &profile, power, xd, zd);
+            return;
+        }
+
         power *= 1.0 - self.knockback_resistance();
         if power <= 0.0 {
             return;

@@ -104,10 +104,138 @@ pub struct MetadataValue {
     pub boolean: bool,
 }
 
+/// High-level combat rule set exposed to extensions.
+#[stabby::stabby]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CombatStyle {
+    /// Current Minecraft combat mechanics.
+    #[default]
+    Modern,
+    /// Minecraft 1.8.8-style classic combat mechanics.
+    Classic,
+}
+
+/// Tunable knockback parameters for a [`CombatProfile`].
+#[stabby::stabby]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KnockbackConfig {
+    /// Divisor applied to the victim's existing velocity before adding knockback (`2.0`).
+    pub friction: f64,
+    /// Horizontal base knockback magnitude (`0.4`).
+    pub horizontal: f64,
+    /// Vertical base knockback magnitude (`0.4`).
+    pub vertical: f64,
+    /// Maximum resulting vertical velocity from base knockback.
+    pub vertical_limit: f64,
+    /// Extra horizontal knockback per sprint/enchantment level (`0.5`).
+    pub extra_horizontal: f64,
+    /// Extra vertical knockback applied on sprint/enchantment hits (`0.1`).
+    pub extra_vertical: f64,
+    /// Fraction `[0.0, 1.0]` of `known_movement` inherited before friction when velocity is zero.
+    pub velocity_inheritance: f64,
+    /// Horizontal velocity multiplier applied to the attacker on sprint/knockback hits (`0.6`).
+    pub attacker_slowdown_factor: f64,
+    /// Whether vertical base knockback applies while airborne (`true` in 1.8).
+    pub air_vertical_kb: bool,
+    /// Whether to send `CSetEntityMotion` to the attacker on slowdown.
+    pub sync_attacker_slowdown: bool,
+    /// Whether sprint knockback requires a sprint reset (W-tap) between sprint hits.
+    pub require_sprint_reset: bool,
+}
+
+impl KnockbackConfig {
+    /// Default knockback parameters for [`CombatStyle::Modern`].
+    #[must_use]
+    pub const fn modern() -> Self {
+        Self {
+            friction: 2.0,
+            horizontal: 0.4,
+            vertical: 0.4,
+            vertical_limit: 0.4,
+            extra_horizontal: 0.5,
+            extra_vertical: 0.1,
+            velocity_inheritance: 0.0,
+            attacker_slowdown_factor: 0.6,
+            air_vertical_kb: false,
+            sync_attacker_slowdown: false,
+            require_sprint_reset: false,
+        }
+    }
+
+    /// Default knockback parameters for [`CombatStyle::Classic`] (MC 1.8.8).
+    #[must_use]
+    pub const fn classic() -> Self {
+        Self {
+            friction: 2.0,
+            horizontal: 0.4,
+            vertical: 0.4,
+            vertical_limit: 0.400_000_005_960_464_5,
+            extra_horizontal: 0.5,
+            extra_vertical: 0.1,
+            velocity_inheritance: 0.0,
+            attacker_slowdown_factor: 0.6,
+            air_vertical_kb: true,
+            sync_attacker_slowdown: false,
+            require_sprint_reset: true,
+        }
+    }
+}
+
+/// Per-player combat profile exposed to extensions.
+#[stabby::stabby]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CombatProfile {
+    /// Knockback tuning parameters.
+    pub knockback: KnockbackConfig,
+    /// Total invulnerability ticks (`maxNoDamageTicks`, default `20`).
+    pub max_no_damage_ticks: i32,
+    /// Combat rule set (`Modern` or `Classic`).
+    pub style: CombatStyle,
+    /// Disables player-to-player pushing via a client-side scoreboard team.
+    pub disable_collision: bool,
+    /// Automatically attaches 1.8-style `minecraft:blocks_attacks` to swords.
+    pub auto_sword_blocking: bool,
+    /// Uses 1.8.8 natural regeneration (no saturation fast-regen, `3.0` exhaustion per heal).
+    pub legacy_regen: bool,
+    /// Reserved foundation flag for optional 1.8 sword/sharpness/armor damage formulas.
+    pub legacy_combat_damage: bool,
+}
+
+impl CombatProfile {
+    /// Vanilla modern combat profile.
+    #[must_use]
+    pub const fn modern() -> Self {
+        Self {
+            knockback: KnockbackConfig::modern(),
+            max_no_damage_ticks: 20,
+            style: CombatStyle::Modern,
+            disable_collision: false,
+            auto_sword_blocking: false,
+            legacy_regen: false,
+            legacy_combat_damage: false,
+        }
+    }
+
+    /// Minecraft 1.8.8 classic combat profile.
+    #[must_use]
+    pub const fn classic() -> Self {
+        Self {
+            knockback: KnockbackConfig::classic(),
+            max_no_damage_ticks: 20,
+            style: CombatStyle::Classic,
+            disable_collision: true,
+            auto_sword_blocking: true,
+            legacy_regen: true,
+            legacy_combat_damage: false,
+        }
+    }
+}
+
 #[stabby::host_api]
 /// Player bindings on `Server`.
 pub mod api {
-    use super::{MetadataValue, PermissionValue, Uuid};
+    use super::{CombatProfile, MetadataValue, PermissionValue, Uuid};
     use crate::events::Location;
     use crate::{ApiResult, GameMode, PlayerId, Server};
     use stabby::{
@@ -359,6 +487,32 @@ pub mod api {
         #[must_use]
         pub fn current_tick(&self) -> u64 {
             self.host().current_tick()
+        }
+
+        /// Returns the player's active [`CombatProfile`].
+        #[must_use]
+        pub fn combat_profile(&self, player: PlayerId) -> ApiResult<CombatProfile> {
+            host::combat_profile(self.host(), player)
+                .map_err(ApiString::from)
+                .into()
+        }
+
+        /// Replaces the player's active [`CombatProfile`] and synchronizes client state.
+        pub fn set_combat_profile(
+            &self,
+            player: PlayerId,
+            profile: CombatProfile,
+        ) -> ApiResult<()> {
+            host::set_combat_profile(self.host(), player, profile)
+                .map_err(ApiString::from)
+                .into()
+        }
+
+        /// Resets the player's [`CombatProfile`] back to the server's configured default.
+        pub fn reset_combat_profile(&self, player: PlayerId) -> ApiResult<()> {
+            host::reset_combat_profile(self.host(), player)
+                .map_err(ApiString::from)
+                .into()
         }
     }
 }
