@@ -5,12 +5,15 @@ use std::sync::atomic::Ordering;
 use steel_protocol::packets::game::{
     CSetPlayerTeam, TeamAction, TeamCollisionRule, TeamParameters,
 };
-use steel_registry::data_components::vanilla_components::BLOCKS_ATTACKS;
+use steel_registry::data_components::vanilla_components::{ATTACK_RANGE, BLOCKS_ATTACKS};
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_attributes};
 use steel_utils::Identifier;
 
-use crate::combat::{CLASSIC_ATTACK_SPEED_BONUS, CombatProfile, classic_sword_blocks_attacks};
+use crate::combat::{
+    CLASSIC_ATTACK_SPEED_BONUS, CombatProfile, classic_sword_attack_range,
+    classic_sword_blocks_attacks,
+};
 use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
 use crate::entity::prelude::*;
 use crate::inventory::container::Container;
@@ -45,6 +48,11 @@ impl Player {
         self.apply_combat_profile_client_state(&profile);
     }
 
+    /// Returns whether the server-tracked W-tap sprint-knockback flag is armed, without consuming it.
+    pub(crate) fn is_sprint_knockback_ready(&self) -> bool {
+        self.sprint_knockback_ready.load(Ordering::Acquire)
+    }
+
     /// Consumes the server-tracked W-tap sprint-knockback flag.
     ///
     /// Returns `true` if the player may deal sprint knockback on this hit.
@@ -57,9 +65,11 @@ impl Player {
         self.sprint_knockback_ready.store(true, Ordering::Release);
     }
 
-    /// Patches the currently held main-hand sword if `auto_sword_blocking` is active.
-    pub(crate) fn ensure_held_sword_blocking_synced(&self) {
-        if !self.combat_profile().auto_sword_blocking {
+    /// Patches the currently held main-hand sword if `auto_sword_blocking` or
+    /// `classic_hitbox_margin` is active.
+    pub(crate) fn ensure_held_sword_components_synced(&self) {
+        let profile = self.combat_profile();
+        if !profile.auto_sword_blocking && !profile.classic_hitbox_margin {
             return;
         }
         let mut changed = false;
@@ -67,13 +77,18 @@ impl Player {
             let mut inventory = self.inventory.lock();
             let selected = usize::from(inventory.get_selected_slot());
             let mut stack = inventory.get_item(selected).clone();
-            if !stack.is_empty()
-                && REGISTRY.items.is_in_tag(stack.item(), ItemTag::SWORDS)
-                && !stack.has(BLOCKS_ATTACKS)
-            {
-                stack.set(BLOCKS_ATTACKS, classic_sword_blocks_attacks());
-                inventory.set_item(selected, stack);
-                changed = true;
+            if !stack.is_empty() && REGISTRY.items.is_in_tag(stack.item(), ItemTag::SWORDS) {
+                if profile.auto_sword_blocking && !stack.has(BLOCKS_ATTACKS) {
+                    stack.set(BLOCKS_ATTACKS, classic_sword_blocks_attacks());
+                    changed = true;
+                }
+                if profile.classic_hitbox_margin && !stack.has(ATTACK_RANGE) {
+                    stack.set(ATTACK_RANGE, classic_sword_attack_range());
+                    changed = true;
+                }
+                if changed {
+                    inventory.set_item(selected, stack);
+                }
             }
         }
         if changed {
@@ -84,7 +99,10 @@ impl Player {
     fn apply_combat_profile_client_state(&self, profile: &CombatProfile) {
         self.sync_classic_attack_speed_modifier(profile.is_classic());
         self.sync_collision_team(profile.disable_collision);
-        self.sync_inventory_sword_blocking(profile.auto_sword_blocking);
+        self.sync_inventory_sword_components(
+            profile.auto_sword_blocking,
+            profile.classic_hitbox_margin,
+        );
     }
 
     fn sync_classic_attack_speed_modifier(&self, enable_classic_speed: bool) {
@@ -140,8 +158,13 @@ impl Player {
         }
     }
 
-    fn sync_inventory_sword_blocking(&self, enable_sword_blocking: bool) {
-        let classic_component = classic_sword_blocks_attacks();
+    fn sync_inventory_sword_components(
+        &self,
+        enable_sword_blocking: bool,
+        enable_classic_hitbox_margin: bool,
+    ) {
+        let classic_blocking = classic_sword_blocks_attacks();
+        let classic_range = classic_sword_attack_range();
         let mut changed = false;
         {
             let mut inventory = self.inventory.lock();
@@ -151,17 +174,31 @@ impl Player {
                 if item.is_empty() || !REGISTRY.items.is_in_tag(item.item(), ItemTag::SWORDS) {
                     continue;
                 }
+                let mut patched = item.clone();
+                let mut slot_changed = false;
+
                 if enable_sword_blocking {
-                    if !item.has(BLOCKS_ATTACKS) {
-                        let mut patched = item.clone();
-                        patched.set(BLOCKS_ATTACKS, classic_component.clone());
-                        inventory.set_item(slot, patched);
-                        changed = true;
+                    if !patched.has(BLOCKS_ATTACKS) {
+                        patched.set(BLOCKS_ATTACKS, classic_blocking.clone());
+                        slot_changed = true;
                     }
-                } else if item.get(BLOCKS_ATTACKS) == Some(&classic_component) {
-                    let mut restored = item.clone();
-                    restored.clear(BLOCKS_ATTACKS);
-                    inventory.set_item(slot, restored);
+                } else if patched.get(BLOCKS_ATTACKS) == Some(&classic_blocking) {
+                    patched.clear(BLOCKS_ATTACKS);
+                    slot_changed = true;
+                }
+
+                if enable_classic_hitbox_margin {
+                    if !patched.has(ATTACK_RANGE) {
+                        patched.set(ATTACK_RANGE, classic_range.clone());
+                        slot_changed = true;
+                    }
+                } else if patched.get(ATTACK_RANGE) == Some(&classic_range) {
+                    patched.clear(ATTACK_RANGE);
+                    slot_changed = true;
+                }
+
+                if slot_changed {
+                    inventory.set_item(slot, patched);
                     changed = true;
                 }
             }

@@ -159,6 +159,7 @@ fn core_to_api_combat_profile(profile: steel_core::combat::CombatProfile) -> Com
         },
         disable_collision: profile.disable_collision,
         auto_sword_blocking: profile.auto_sword_blocking,
+        classic_hitbox_margin: profile.classic_hitbox_margin,
         legacy_regen: profile.legacy_regen,
         legacy_combat_damage: profile.legacy_combat_damage,
     }
@@ -204,6 +205,7 @@ fn api_to_core_combat_profile(
         max_no_damage_ticks: profile.max_no_damage_ticks,
         disable_collision: profile.disable_collision,
         auto_sword_blocking: profile.auto_sword_blocking,
+        classic_hitbox_margin: profile.classic_hitbox_margin,
         legacy_regen: profile.legacy_regen,
         legacy_combat_damage: profile.legacy_combat_damage,
     })

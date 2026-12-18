@@ -133,6 +133,9 @@ fn edit_target_branch() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime
         .then(bool_edit_branch("auto_sword_blocking", |p, v| {
             p.auto_sword_blocking = v;
         }))
+        .then(bool_edit_branch("classic_hitbox_margin", |p, v| {
+            p.classic_hitbox_margin = v;
+        }))
         .then(bool_edit_branch("legacy_regen", |p, v| {
             p.legacy_regen = v;
         }))
@@ -192,7 +195,7 @@ fn style_name(style: CombatStyle) -> &'static str {
 fn format_profile_summary(player_name: &str, profile: &CombatProfile) -> String {
     let kb = &profile.knockback;
     format!(
-        "CombatProfile for '{player_name}': style={}, kb(friction={:.3}, h={:.3}, v={:.3}, v_limit={:.4}, extra_h={:.3}, extra_v={:.3}, air_v={}, vel_inherit={:.2}, slowdown={:.2}, sync_slowdown={}, sprint_reset={}), max_no_damage_ticks={}, disable_collision={}, auto_sword_blocking={}, legacy_regen={}, legacy_combat_damage={}",
+        "CombatProfile for '{player_name}': style={}, kb(friction={:.3}, h={:.3}, v={:.3}, v_limit={:.4}, extra_h={:.3}, extra_v={:.3}, air_v={}, vel_inherit={:.2}, slowdown={:.2}, sync_slowdown={}, sprint_reset={}), max_no_damage_ticks={}, disable_collision={}, auto_sword_blocking={}, classic_hitbox_margin={}, legacy_regen={}, legacy_combat_damage={}",
         style_name(profile.style),
         kb.friction,
         kb.horizontal,
@@ -208,6 +211,7 @@ fn format_profile_summary(player_name: &str, profile: &CombatProfile) -> String 
         profile.max_no_damage_ticks,
         profile.disable_collision,
         profile.auto_sword_blocking,
+        profile.classic_hitbox_margin,
         profile.legacy_regen,
         profile.legacy_combat_damage,
     )
