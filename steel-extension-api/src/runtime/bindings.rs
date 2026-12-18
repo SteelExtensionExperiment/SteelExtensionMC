@@ -285,6 +285,20 @@ pub mod api {
                 .map_err(ApiString::from)
                 .into()
         }
+        /// Performs a native melee attack from a server-controlled bot against another player.
+        ///
+        /// Runs the full `Player::attack` pipeline (including `CombatProfile` knockback and damage).
+        pub fn bot_attack(&self, bot: PlayerId, target: PlayerId) -> ApiResult<bool> {
+            host::bot_attack(self.host(), bot, target)
+                .map_err(ApiString::from)
+                .into()
+        }
+        /// Triggers a visible main-hand arm swing animation for a server-controlled bot.
+        pub fn bot_swing(&self, bot: PlayerId) -> ApiResult<()> {
+            host::bot_swing(self.host(), bot)
+                .map_err(ApiString::from)
+                .into()
+        }
         /// Creates a text hologram at `position` in a loaded world. `text` is plain text or a
         /// vanilla JSON component; newlines make lines. The entity exists while its chunk is
         /// loaded and is never saved. The handle ends with `remove_hologram` or the world.

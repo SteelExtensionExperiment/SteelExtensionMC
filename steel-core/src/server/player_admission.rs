@@ -670,6 +670,9 @@ impl Server {
             domain,
             player_data,
         } = pending;
+        if player.is_server_controlled() {
+            return;
+        }
         let uuid = player.gameprofile.id();
         let start = Instant::now();
 

@@ -137,7 +137,11 @@ pub fn apply_attack_knockback(
         let velocity = target.velocity();
         player.send_packet(CSetEntityMotion::new(target.id(), velocity));
         target.clear_hurt_mark();
-        target.set_velocity(old_movement);
+        // Network players simulate knockback client-side; server-controlled bots retain their
+        // server-side velocity so native travel physics move them realistically.
+        if !player.is_server_controlled() {
+            target.set_velocity(old_movement);
+        }
     }
 }
 

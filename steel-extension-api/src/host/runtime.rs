@@ -322,6 +322,29 @@ pub(crate) fn control_bot(
         dig: Option::<BlockPos>::from(input.dig).map(super::position),
     })
 }
+pub(crate) fn bot_attack(
+    server: &CoreServer,
+    bot_id: PlayerId,
+    target_id: PlayerId,
+) -> Result<bool, String> {
+    let bot = find_player(server, bot_id)?;
+    if !bot.is_server_controlled() {
+        return Err("attacker is not server controlled".into());
+    }
+    let target = find_player(server, target_id)?;
+    let target_entity: steel_core::entity::SharedEntity = target;
+    Ok(bot.attack(&target_entity))
+}
+pub(crate) fn bot_swing(server: &CoreServer, bot_id: PlayerId) -> Result<(), String> {
+    let bot = find_player(server, bot_id)?;
+    if !bot.is_server_controlled() {
+        return Err("player is not server controlled".into());
+    }
+    let hand = steel_utils::types::InteractionHand::MainHand;
+    let animation = bot.living().attack_animation(hand);
+    bot.swing(hand, animation, false);
+    Ok(())
+}
 pub(crate) fn block(server: &CoreServer, name: &str, pos: BlockPos) -> Result<BlockState, String> {
     let world = server
         .worlds
