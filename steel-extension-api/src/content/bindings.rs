@@ -17,11 +17,19 @@ pub mod api {
         vec::Vec as ApiVec,
     };
 
-    /// Exclusive access before the real item and block registries freeze.
+    /// Exclusive access before the content registries freeze.
     #[opaque]
     pub struct ContentRegistry<'a>(&'a mut ContentRegistration<'a>);
 
     impl<'a> ContentRegistry<'a> {
+        /// Registers a namespaced boolean game rule for player food exhaustion.
+        /// It defaults to true. Only one extension can register this rule.
+        pub fn register_food_exhaustion_rule(&mut self, key: Str<'_>) -> ApiResult<()> {
+            content::register_food_exhaustion_rule(self.host_mut().registry, key.as_str())
+                .map_err(ApiString::from)
+                .into()
+        }
+
         /// Discovers every registered vanilla slab and its placing item.
         #[must_use]
         pub fn slab_materials(&self) -> ApiVec<SlabMaterial> {
@@ -39,6 +47,13 @@ pub mod api {
         #[must_use]
         pub fn config(&self) -> ApiString {
             self.host().extension.config.as_str().into()
+        }
+
+        /// Absolute path of the extension's private data directory, the one init receives.
+        /// It may not exist yet; the host creates it before init.
+        #[must_use]
+        pub fn data_directory(&self) -> ApiString {
+            self.host().extension.data_directory.as_str().into()
         }
 
         /// Reserves a local menu ID and returns its extension-owned asset prefix.

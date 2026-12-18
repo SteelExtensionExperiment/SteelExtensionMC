@@ -280,44 +280,72 @@ impl Player {
         self.reset_last_action_time();
         match self.take_open_menu_for_callback(Some(packet.container_id)) {
             Ok(mut menu) => {
-                self.process_container_click(&mut menu, packet);
+                let cancelled = self.inventory_click_cancelled(&packet, || {
+                    self.click_snapshot(&menu, packet.slot_num)
+                });
+                self.process_container_click(&mut menu, packet, cancelled);
                 self.finish_open_menu_callback(menu);
             }
-            Err(OpenMenuUnavailable::Closed) => {
-                let mut menu = self.inventory_menu.lock();
-                if i32::from(menu.behavior().container_id()) == packet.container_id {
-                    self.process_container_click(&mut menu, packet);
+            Err(OpenMenuUnavailable::Closed)
+                if packet.container_id == i32::from(INVENTORY_MENU_CONTAINER_ID) =>
+            {
+                // Capture the cursor and slot with the menu locked. Listeners can then
+                // synchronize this same inventory or open a replacement menu.
+                let cancelled = self.inventory_click_cancelled(&packet, || {
+                    self.click_snapshot(&self.inventory_menu.lock(), packet.slot_num)
+                });
+                if self.open_container_id().is_none() {
+                    self.process_container_click(
+                        &mut self.inventory_menu.lock(),
+                        packet,
+                        cancelled,
+                    );
                 }
             }
-            Err(OpenMenuUnavailable::Unavailable) => {}
+            Err(_) => {}
         }
     }
 
-    /// Processes a container click on any menu implementing the Menu trait.
-    ///
-    /// This is the common implementation shared between inventory menu and
-    /// external menus (crafting table, chest, etc.).
-    fn process_container_click(&self, menu: &mut Menu, packet: SContainerClick) {
-        if self.game_mode() == GameType::Spectator || self.living().health() <= 0.0 {
-            menu.behavior_mut()
-                .send_all_data_to_remote(&self.connection);
-            return;
-        }
+    fn click_snapshot(&self, menu: &Menu, slot: i16) -> (Option<usize>, ItemStack) {
+        let player_slot = usize::try_from(slot)
+            .ok()
+            .and_then(|index| menu.behavior().slots().get(index))
+            .and_then(|slot| slot.storage().physical_key())
+            .and_then(|(container, index)| {
+                (container == ContainerId::from(&self.inventory)).then_some(index)
+            });
+        (player_slot, menu.behavior().carried().clone())
+    }
 
-        let cancelled = self
-            .fire_event(
-                |events| &events.inventory_click,
-                |player| crate::extension::events::InventoryClickEvent {
+    fn inventory_click_cancelled(
+        &self,
+        packet: &SContainerClick,
+        snapshot: impl FnOnce() -> (Option<usize>, ItemStack),
+    ) -> bool {
+        if self.game_mode() == GameType::Spectator || self.living().health() <= 0.0 {
+            return true;
+        }
+        self.fire_event(
+            |events| &events.inventory_click,
+            |player| {
+                let (player_slot, carried) = snapshot();
+                crate::extension::events::InventoryClickEvent {
+                    player_slot,
+                    carried,
                     player,
                     container_id: packet.container_id,
                     slot: packet.slot_num,
                     button: packet.button_num,
                     click: packet.click_type,
                     cancelled: false,
-                },
-            )
-            .is_some_and(|event| event.cancelled);
-        if cancelled {
+                }
+            },
+        )
+        .is_some_and(|event| event.cancelled)
+    }
+
+    fn process_container_click(&self, menu: &mut Menu, packet: SContainerClick, cancelled: bool) {
+        if cancelled || self.game_mode() == GameType::Spectator || self.living().health() <= 0.0 {
             menu.behavior_mut()
                 .send_all_data_to_remote(&self.connection);
             return;

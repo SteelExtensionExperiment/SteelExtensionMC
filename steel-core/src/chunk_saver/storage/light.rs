@@ -10,6 +10,7 @@ impl ChunkStorage {
         PersistentLightData {
             block: Self::light_layer_to_persistent(&light.block),
             sky: Self::light_layer_to_persistent(&light.sky),
+            correct: light.correct,
         }
     }
 
@@ -67,6 +68,7 @@ impl ChunkStorage {
             return light;
         }
 
+        light.correct = persistent.correct;
         Self::apply_persistent_light_layer(&mut light.block, &persistent.block, "block");
         Self::apply_persistent_light_layer(&mut light.sky, &persistent.sky, "sky");
         light

@@ -12,6 +12,7 @@ pub mod registry_cache;
 pub mod resources;
 mod run_loop;
 mod service_keys;
+pub mod templates;
 pub mod temporary;
 mod tick_overload;
 /// The tick rate manager for the server.
@@ -19,12 +20,14 @@ pub mod tick_rate_manager;
 mod world_tick_workers;
 use crate::worldgen::WorldGeneratorRegistry;
 /// Domain-aware loaded world map.
+pub mod world_operations;
 pub mod worlds;
 
 use std::sync::atomic::AtomicI32;
 use std::{
     collections::BTreeSet,
     io, mem,
+    path::PathBuf,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
@@ -247,6 +250,33 @@ pub async fn test_server_with_worlds_and_config(
     config: Arc<RuntimeConfig>,
     startup: Option<(RegisteredExtensions, FrozenCommands)>,
 ) -> Result<Arc<Server>, String> {
+    test_server_with_save_path(
+        default_domain,
+        domains,
+        loaded_worlds,
+        player_permission_states,
+        config,
+        startup,
+        None,
+    )
+    .await
+}
+
+/// [`test_server_with_worlds_and_config`] with a save root for disk-backed runtime worlds.
+#[cfg(any(test, feature = "test-framework"))]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one struct literal initializes every server field"
+)]
+pub async fn test_server_with_save_path(
+    default_domain: String,
+    domains: &[ResolvedDomainConfig],
+    loaded_worlds: &[Arc<World>],
+    player_permission_states: PermissionSubjectIndex,
+    config: Arc<RuntimeConfig>,
+    startup: Option<(RegisteredExtensions, FrozenCommands)>,
+    save_path: Option<PathBuf>,
+) -> Result<Arc<Server>, String> {
     let mut worlds = WorldMap::new(default_domain, domains, &[]);
     for world in loaded_worlds {
         worlds.insert(world.key.clone(), Arc::clone(world));
@@ -318,7 +348,10 @@ pub async fn test_server_with_worlds_and_config(
         *world.loot_jobs.write() = Arc::downgrade(&jobs);
     }
     Ok(Arc::new(Server {
+        save_path,
         temporary_worlds: temporary::TemporaryWorlds::default(),
+        world_operations: world_operations::WorldOperations::default(),
+        world_templates: templates::WorldTemplates::default(),
         world_generators,
         extensions,
         damage_history,
@@ -542,7 +575,11 @@ use jobs::teleport::{
 
 /// The main server struct.
 pub struct Server {
+    /// Root of disk saves; absent for test servers built without one.
+    save_path: Option<PathBuf>,
     temporary_worlds: temporary::TemporaryWorlds,
+    world_operations: world_operations::WorldOperations,
+    world_templates: templates::WorldTemplates,
     world_generators: WorldGeneratorRegistry,
     extensions: Arc<Extensions>,
     pub(crate) damage_history: Arc<DamageHistory>,
@@ -999,7 +1036,10 @@ impl Server {
         }
 
         Ok(Server {
+            save_path: Some(resolved_worlds.save_path.clone()),
             temporary_worlds: temporary::TemporaryWorlds::default(),
+            world_operations: world_operations::WorldOperations::default(),
+            world_templates: templates::WorldTemplates::default(),
             world_generators: generator_registry,
             extensions,
             damage_history,

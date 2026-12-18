@@ -1,14 +1,15 @@
 //! Closure subscriptions built on the native `subscribe_*` bindings.
 
 use super::{
-    BlockBreakEvent, BlockPlaceEvent, ChatEvent, ChunkLoadEvent, ChunkUnloadEvent, CommandEvent,
-    DamageEvent, DeathEvent, DropItemEvent, EntityDeathEvent, EntitySpawnEvent, EventPriority,
-    ExpChangeEvent, ExplosionEvent, FoodLevelChangeEvent, GameModeChangeEvent, InteractEntityEvent,
-    InteractEvent, InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent, ItemHeldEvent,
-    JoinEvent, MoveEvent, PickupItemEvent, PistonEvent, PluginMessageEvent, PreLoginEvent,
-    QuitEvent, RespawnEvent, ServerCommandEvent, ServerListPingEvent, SignChangeEvent,
-    SwapHandsEvent, TeleportEvent, ToggleEvent, WeatherChangeEvent, WorldChangeEvent,
-    WorldLoadEvent, WorldUnloadEvent,
+    BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, ChatEvent, ChunkLoadEvent,
+    ChunkUnloadEvent, CommandEvent, DamageEvent, DeathEvent, DropItemEvent, EntityDeathEvent,
+    EntitySpawnEvent, EventPriority, ExpChangeEvent, ExplosionEvent, FinishUseEvent,
+    FoodLevelChangeEvent, GameModeChangeEvent, InteractEntityEvent, InteractEvent,
+    InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent, ItemHeldEvent, JoinEvent,
+    MoveEvent, PickupItemEvent, PistonEvent, PluginMessageEvent, PreLoginEvent, QuitEvent,
+    RespawnEvent, ServerCommandEvent, ServerListPingEvent, SignChangeEvent, SwapHandsEvent,
+    TeleportEvent, ToggleEvent, WeatherChangeEvent, WorldChangeEvent, WorldLoadEvent,
+    WorldUnloadEvent,
 };
 use crate::{Hooks, Server, callbacks::Table};
 
@@ -129,6 +130,15 @@ cancellable!(
     "Handles a player block break."
 );
 cancellable!(
+    BUCKET_EMPTY,
+    bucket_empty_trampoline,
+    BucketEmptyEvent,
+    subscribe_bucket_empty,
+    on_bucket_empty,
+    on_bucket_empty_with,
+    "Handles a filled bucket before it changes the world."
+);
+cancellable!(
     BLOCK_PLACE,
     block_place_trampoline,
     BlockPlaceEvent,
@@ -233,6 +243,15 @@ cancellable!(
     on_swap_hands,
     on_swap_hands_with,
     "Handles a hand swap."
+);
+cancellable!(
+    FINISH_USE,
+    finish_use_trampoline,
+    FinishUseEvent,
+    subscribe_finish_use,
+    on_finish_use,
+    on_finish_use_with,
+    "Handles the completion of active item use."
 );
 cancellable!(
     DROP_ITEM,

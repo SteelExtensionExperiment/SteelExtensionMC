@@ -1054,6 +1054,7 @@ impl Player {
         match packet.action {
             PlayerCommandAction::StartSprinting => {
                 if !self.toggle_cancelled(ToggleKind::Sprint, true) {
+                    self.reset_sprint_knockback();
                     self.living().set_sprinting(true);
                 }
             }

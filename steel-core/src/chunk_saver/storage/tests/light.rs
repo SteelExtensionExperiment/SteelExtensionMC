@@ -11,6 +11,7 @@ fn persisted_light_is_ignored_before_light_status() {
             section_index: 1,
             data: vec![0xFF; DATA_LAYER_SIZE],
         }],
+        correct: true,
     };
 
     let light = ChunkStorage::persistent_to_light(&persistent, 0, 16, ChunkStatus::InitializeLight);
@@ -30,6 +31,7 @@ fn loaded_sky_light_fills_missing_sections_below_loaded_data_with_zero() {
             section_index: 2,
             data: vec![0xFF; DATA_LAYER_SIZE],
         }],
+        correct: true,
     };
 
     let light = ChunkStorage::persistent_to_light(&persistent, 0, 16, ChunkStatus::Light);

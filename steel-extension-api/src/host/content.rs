@@ -15,7 +15,11 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, OnceLock};
 
 use glam::{Quat, Vec3};
-use steel_core::behavior::BlockBehaviorRegistry;
+use stabby::{string::String as ApiString, vec::Vec as ApiVec};
+use text_components::TextComponent;
+use uuid::Uuid;
+
+use steel_core::{behavior::BlockBehaviorRegistry, loot::LootTables};
 use steel_registry::{
     Registry, RegistryExt,
     blocks::BlockRef,
@@ -33,10 +37,8 @@ use steel_registry::{
     vanilla_items,
 };
 use steel_utils::{Identifier, UuidExt};
-use text_components::TextComponent;
-use uuid::Uuid;
 
-use super::{HookRegistration, Registration, lifecycle::ExtensionState};
+use super::{HookRegistration, Registration, lifecycle::ExtensionState, loot::LootBatch};
 use crate::{
     ApiResult, BlockState,
     block_behavior::{DynBlockBehavior, OriginalBlockBehavior, adapter::Adapter},
@@ -45,7 +47,6 @@ use crate::{
         ItemAppearance, ItemDefinition, ItemDisplay, SlabMaterial,
     },
 };
-use stabby::{string::String as ApiString, vec::Vec as ApiVec};
 
 type BlockBehaviorFactory = extern "C" fn(
     crate::Registry<'_>,
@@ -57,6 +58,7 @@ pub(crate) struct ContentRegistration<'a> {
     pub registry: &'a mut Registry,
     pub extension: &'a ExtensionState,
     block_behaviors: &'a mut Vec<(BlockRef, BlockBehaviorFactory)>,
+    pub loot: &'a mut LootBatch,
 }
 
 impl ContentRegistration<'_> {
@@ -98,12 +100,25 @@ fn register_content(
     callback: impl FnOnce(ContentRegistry<'_>) -> ApiResult<()>,
 ) -> Result<(), ApiString> {
     let mut block_behaviors = Vec::new();
+    let mut loot = LootBatch::new(extension.name);
     let mut registration = ContentRegistration {
         registry,
         extension,
         block_behaviors: &mut block_behaviors,
+        loot: &mut loot,
     };
     callback(ContentRegistry::from_host(&mut registration)).match_owned(Ok, Err)?;
+    if !loot.is_empty() {
+        extension.begin_registration();
+        let owner = Arc::clone(extension);
+        let result = LootTables::register(loot.into_inner(), move |result| {
+            owner.run_registration("loot table", || result.map_err(ApiString::from).into());
+        });
+        if result.is_err() {
+            extension.cancel_registration();
+        }
+        result.map_err(ApiString::from)?;
+    }
     if block_behaviors.is_empty() {
         return Ok(());
     }
@@ -149,6 +164,14 @@ pub(crate) fn register_item(
     let (item, fallback) = prepare_item(registry, definition)?;
     registry.register_client_item(item, fallback)?;
     Ok(())
+}
+
+pub(crate) fn register_food_exhaustion_rule(
+    registry: &mut Registry,
+    key: &str,
+) -> Result<(), String> {
+    let key = key.parse::<Identifier>().map_err(str::to_owned)?;
+    registry.game_rules.register_food_exhaustion_rule(key)
 }
 
 fn prepare_item(

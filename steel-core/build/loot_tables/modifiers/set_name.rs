@@ -32,14 +32,10 @@ impl CompileModifier for SetName {
         };
         let name = name.compile();
         let target = match self.target {
-            Target::CustomName => {
-                quote! { steel_registry::data_components::vanilla_components::CUSTOM_NAME }
-            }
-            Target::ItemName => {
-                quote! { steel_registry::data_components::vanilla_components::ITEM_NAME }
-            }
+            Target::CustomName => quote! { crate::loot::NameTarget::CustomName },
+            Target::ItemName => quote! { crate::loot::NameTarget::ItemName },
         };
-        quote! { item.set(#target, #name); }
+        quote! { crate::loot::modifiers::set_name(item, #target, #name); }
     }
 }
 

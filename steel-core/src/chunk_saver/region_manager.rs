@@ -18,8 +18,8 @@ use steel_utils::{ChunkPos, locks::AsyncRwLock};
 use super::{
     ChunkStorage, LoadedChunk, PersistentChunk,
     format::{
-        CHUNK_TABLE_SIZE, ChunkEntry, FILE_HEADER_SIZE, FIRST_DATA_SECTOR, FORMAT_VERSION,
-        MAX_CHUNK_SIZE, REGION_MAGIC, RegionHeader, RegionPos, SECTOR_SIZE,
+        CHUNK_COMPRESSION_LEVEL, CHUNK_TABLE_SIZE, ChunkEntry, FILE_HEADER_SIZE, FIRST_DATA_SECTOR,
+        FORMAT_VERSION, MAX_CHUNK_SIZE, REGION_MAGIC, RegionHeader, RegionPos, SECTOR_SIZE,
     },
 };
 use crate::chunk::status::ChunkStatus;
@@ -347,10 +347,6 @@ impl RegionManager {
     }
 
     /// Saves prepared chunk data to disk after the snapshot-preparation phase has ended.
-    #[expect(
-        clippy::missing_panics_doc,
-        reason = "panic on `just inserted` is unreachable"
-    )]
     pub async fn save_chunk_data(
         &self,
         prepared: PreparedChunkSave,
@@ -358,9 +354,6 @@ impl RegionManager {
     ) -> io::Result<bool> {
         let pos = prepared.pos;
         let status = prepared.status;
-        let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
-        let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
-        let index = RegionHeader::chunk_index(local_x, local_z);
 
         let (sender, receiver) = oneshot::channel();
         thread_pool.spawn(move || {
@@ -375,6 +368,23 @@ impl RegionManager {
         let compressed = receiver.await.map_err(|_| {
             io::Error::other("chunk encode task ended without returning a result")
         })??;
+        self.save_compressed_chunk(pos, status, &compressed).await
+    }
+
+    /// Writes an already-compressed `PersistentChunk` payload, as stored in a region file.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "panic on `just inserted` is unreachable"
+    )]
+    pub async fn save_compressed_chunk(
+        &self,
+        pos: ChunkPos,
+        status: ChunkStatus,
+        compressed: &[u8],
+    ) -> io::Result<bool> {
+        let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
+        let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
+        let index = RegionHeader::chunk_index(local_x, local_z);
 
         let mut regions = self.regions.write().await;
 
@@ -407,7 +417,7 @@ impl RegionManager {
         Self::write_chunk_data(
             &mut handle.file,
             sector_offset,
-            &compressed,
+            compressed,
             &mut handle.file_sectors,
         )
         .await?;
@@ -431,7 +441,7 @@ impl RegionManager {
     fn encode_chunk(prepared: PreparedChunkSave) -> io::Result<Vec<u8>> {
         let data = wincode::serialize(&prepared.persistent)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        let compressed = zstd::encode_all(&data[..], 3)?;
+        let compressed = zstd::encode_all(&data[..], CHUNK_COMPRESSION_LEVEL)?;
 
         if compressed.len() > MAX_CHUNK_SIZE {
             return Err(io::Error::new(

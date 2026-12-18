@@ -14,16 +14,18 @@ mod player;
 mod server;
 mod world;
 
-pub use block::{BlockBreakEvent, BlockPlaceEvent, InteractAction, PlayerInteractEvent};
+pub use block::{
+    BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, InteractAction, PlayerInteractEvent,
+};
 pub use entity::{EntityDamageEvent, EntityDeathEvent, EntityInfo, EntitySpawnEvent};
 pub use inventory::{InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent};
 pub use player::{
-    FoodLevelChangeEvent, PlayerChangedWorldEvent, PlayerChatEvent, PlayerCommandEvent,
-    PlayerDeathEvent, PlayerDropItemEvent, PlayerExpChangeEvent, PlayerGameModeChangeEvent,
-    PlayerInteractEntityEvent, PlayerItemHeldEvent, PlayerJoinEvent, PlayerMoveEvent,
-    PlayerPickupItemEvent, PlayerPreLoginEvent, PlayerQuitEvent, PlayerRespawnEvent,
-    PlayerSwapHandsEvent, PlayerTeleportEvent, PlayerToggleEvent, SignChangeEvent, TeleportCause,
-    ToggleKind,
+    DeathOptions, FoodLevelChangeEvent, PlayerChangedWorldEvent, PlayerChatEvent,
+    PlayerCommandEvent, PlayerDeathEvent, PlayerDropItemEvent, PlayerExpChangeEvent,
+    PlayerFinishUseEvent, PlayerGameModeChangeEvent, PlayerInteractEntityEvent,
+    PlayerItemHeldEvent, PlayerJoinEvent, PlayerMoveEvent, PlayerPickupItemEvent,
+    PlayerPreLoginEvent, PlayerQuitEvent, PlayerRespawnEvent, PlayerSwapHandsEvent,
+    PlayerTeleportEvent, PlayerToggleEvent, SignChangeEvent, TeleportCause, ToggleKind,
 };
 pub use server::{CommandSenderKind, PluginMessageEvent, ServerCommandEvent, ServerListPingEvent};
 pub use world::{
@@ -137,6 +139,8 @@ pub struct Events {
     pub block_break: EventBus<BlockBreakEvent>,
     /// A player block placement, before the block is set.
     pub block_place: EventBus<BlockPlaceEvent>,
+    /// A filled bucket is about to empty at its resolved target.
+    pub bucket_empty: EventBus<BucketEmptyEvent>,
     /// A player click on a block or in the air.
     pub interact: EventBus<PlayerInteractEvent>,
     /// Damage to a living entity, before it is applied.
@@ -159,6 +163,8 @@ pub struct Events {
     pub toggle: EventBus<PlayerToggleEvent>,
     /// A player swaps hands.
     pub swap_hands: EventBus<PlayerSwapHandsEvent>,
+    /// A player finishes actively using an item.
+    pub finish_use: EventBus<PlayerFinishUseEvent>,
     /// A player drops items.
     pub drop_item: EventBus<PlayerDropItemEvent>,
     /// A player picks up an item entity.

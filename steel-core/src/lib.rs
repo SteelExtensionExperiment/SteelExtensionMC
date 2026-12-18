@@ -14,6 +14,7 @@ mod block_state_provider;
 pub mod bootstrap;
 pub mod chunk;
 pub mod chunk_saver;
+pub mod combat;
 pub mod command;
 pub mod config;
 pub(crate) mod enchantment_helper;

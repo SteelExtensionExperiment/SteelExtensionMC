@@ -94,7 +94,7 @@ use crate::{
     behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, BlockLootContext, FLUID_BEHAVIORS},
     block_entity::{BlockEntity, SharedBlockEntity, entities::EndGatewayBlockEntity},
     chunk::{heightmap::HeightmapType, player_chunk_view::PlayerChunkView},
-    chunk_saver::{ChunkStorage, RamOnlyStorage, RegionManager},
+    chunk_saver::ChunkStorage,
     entity::{
         AddEntityError, Entity, EntityChangeSenders, EntityChunkCallback, EntityLifecycleChanges,
         EntityMovementSyncPacket, EntityOwnership, EntityTracker, EntityVisibility,
@@ -129,6 +129,7 @@ mod events;
 pub mod explosion;
 /// Vanilla game-event contexts, listeners, and dispatch storage.
 pub mod game_event;
+mod hologram;
 mod level_effects;
 mod level_reader;
 mod player_index;
@@ -141,6 +142,7 @@ mod signal_getter;
 mod sleep;
 mod sleep_status;
 mod spawn;
+pub mod template;
 pub mod tick_scheduler;
 mod weather;
 mod world_entities;
@@ -154,8 +156,10 @@ use crate::worldgen::{ChunkGenerator, ChunkGeneratorType};
 use block_event::BlockEventQueue;
 pub(crate) use block_region::{BlockRegionBounds, BlockRegionRead, MAX_BLOCK_REGION_WORKSET_SLOTS};
 use block_updates::CollectingNeighborUpdater;
-pub use border::WorldBorderError;
 pub(crate) use border::{MAX_CENTER_COORDINATE, MAX_SIZE};
+pub use border::{
+    MAX_SIZE as MAX_WORLD_BORDER_SIZE, MIN_SIZE as MIN_WORLD_BORDER_SIZE, WorldBorderError,
+};
 use border::{WorldBorder, WorldBorderSnapshot};
 pub use difficulty::DifficultyInstance;
 pub(crate) use domain_entity_directory::DomainEntityDirectory;
@@ -168,6 +172,7 @@ pub use explosion::{
     SimpleExplosionDamageCalculator,
 };
 pub(crate) use explosion::{ExplosionBlockReader, ImmutableExplosionBlockCalculator};
+pub use hologram::{HologramError, HologramId};
 #[cfg(test)]
 use level_effects::sound_is_within_range;
 pub use level_reader::{LevelAccessor, LevelReader, ScheduledTickAccess};
@@ -303,6 +308,8 @@ pub struct World {
     tick_runs_normally: AtomicBool,
     /// Whether vanilla's scheduled/chunk/block-event tick phase is active.
     handling_tick: AtomicBool,
+    /// Set when removal of this runtime world starts; the world then refuses every entry.
+    retiring: AtomicBool,
     /// Ordered, duplicate-suppressing server block events awaiting execution.
     block_events: SyncMutex<BlockEventQueue>,
     /// Vanilla collecting neighbor updater shared by all live block mutations.
@@ -313,6 +320,8 @@ pub struct World {
     /// World-global ordered block-entity ticker phase.
     block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers,
     pub(crate) block_seats: BlockSeats,
+    /// Text holograms of this world; their entities follow chunk loading.
+    holograms: hologram::HologramRegistry,
     /// Physical entries retained by this world's chunk-owned game-event registries.
     game_event_listener_count: Arc<GameEventListenerCount>,
     /// Entity tracker for managing which players can see which entities.
@@ -343,6 +352,25 @@ pub struct World {
 }
 
 impl World {
+    /// Whether removal of this runtime world has started. Retiring worlds refuse new entries.
+    #[must_use]
+    pub fn is_retiring(&self) -> bool {
+        self.retiring.load(Ordering::Acquire)
+    }
+
+    /// Marks the world as being removed; irreversible.
+    pub(crate) fn begin_retiring(&self) {
+        self.retiring.store(true, Ordering::Release);
+    }
+
+    /// Stops the chunk tasks of a runtime world and waits for them. The RAM contents are
+    /// discarded; serializing chunks would only retain them longer.
+    pub(crate) async fn retire_runtime(self: Arc<Self>) {
+        self.chunk_map.stop_generation_refill_loop();
+        self.chunk_map.task_tracker.close();
+        self.chunk_map.task_tracker.wait().await;
+    }
+
     /// Gameplay event subscriptions, absent for worlds created without server extensions.
     #[must_use]
     pub fn events(&self) -> Option<&Events> {
@@ -393,14 +421,7 @@ impl World {
         chunk_encoding_pool: Arc<rayon::ThreadPool>,
     ) -> io::Result<Arc<Self>> {
         // Create storage backend based on config
-        let storage: Arc<ChunkStorage> = match &config.storage {
-            WorldStorageConfig::Disk { path } => {
-                Arc::new(ChunkStorage::Disk(RegionManager::new(path.clone())))
-            }
-            WorldStorageConfig::RamOnly => {
-                Arc::new(ChunkStorage::RamOnly(RamOnlyStorage::empty_world()))
-            }
-        };
+        let storage = ChunkStorage::from_config(&config.storage);
 
         // Create or skip level data based on config
 
@@ -483,6 +504,7 @@ impl World {
                 default_gamemode: AtomicI8::new(config.default_gamemode.into()),
                 tick_runs_normally: AtomicBool::new(true),
                 handling_tick: AtomicBool::new(false),
+                retiring: AtomicBool::new(false),
                 block_events: SyncMutex::new(BlockEventQueue::default()),
                 neighbor_updater: CollectingNeighborUpdater::new(
                     config.max_chained_neighbor_updates,
@@ -491,6 +513,7 @@ impl World {
                 domain_entity_directory: SyncRwLock::new(None),
                 block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers::new(),
                 block_seats: BlockSeats::default(),
+                holograms: hologram::HologramRegistry::default(),
                 game_event_listener_count: GameEventListenerCount::shared(),
                 entity_tracker: EntityTracker::new(),
                 navigating_mobs: NavigatingMobTracker::new(),
@@ -509,16 +532,21 @@ impl World {
         }))
     }
 
-    /// Cleans up the world by saving all chunks.
-    #[expect(
-        clippy::await_holding_lock,
-        reason = "holding the write lock across await is safe here because it only happens during shutdown"
-    )]
+    /// Cleans up the world by saving level data, chunk tickets and all chunks.
     pub async fn cleanup(&self, total_saved: &mut usize) {
         self.sync_world_border_to_level_data();
-        match self.level_data.write().save().await {
+        let snapshot = self.level_data.write().take_save_snapshot();
+        let saved = match snapshot {
+            Ok(Some(snapshot)) => snapshot.write().await,
+            Ok(None) => Ok(()),
+            Err(e) => Err(e),
+        };
+        match saved {
             Ok(()) => log::info!("World {} level data saved successfully", self.key),
-            Err(e) => log::error!("Failed to save world level data: {e}"),
+            Err(e) => {
+                self.level_data.write().mark_dirty();
+                log::error!("Failed to save world level data: {e}");
+            }
         }
 
         let chunk_tickets = self.chunk_map.persistent_chunk_tickets();
@@ -698,16 +726,7 @@ impl World {
                             MobEffectSyncPacket::Remove(packet) => player.send_packet(packet),
                         }
                     },
-                    equipment: |entity_id, packet: CSetEquipment| {
-                        let Ok(encoded) = EncodedPacket::from_bare(
-                            packet,
-                            self.compression,
-                            ConnectionProtocol::Play,
-                        ) else {
-                            return;
-                        };
-                        self.broadcast_to_entity_trackers_encoded(entity_id, encoded, None);
-                    },
+                    equipment: |_, packet: CSetEquipment| self.broadcast_equipment(packet),
                     passengers: |player_id, packet| {
                         if let Some(player) = self.players.get_by_entity_id(player_id) {
                             player.send_packet(packet);

@@ -79,7 +79,7 @@ impl Compiler {
             quote! {
                         let rolls = #rolls;
                         let bonus = #bonus;
-                        let rolls = rolls.wrapping_add((bonus * ctx.luck).floor() as i32);
+                        let rolls = crate::loot::numbers::pool_rolls(rolls, bonus, ctx.luck);
                         for _ in 0..rolls {
                             let mut candidates = Vec::new();
                             #(#entries)*

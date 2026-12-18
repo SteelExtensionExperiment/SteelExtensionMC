@@ -32,7 +32,7 @@ pub struct Discard {
 
 impl CompileModifier for Discard {
     fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
-        quote! { *item = ItemStack::empty(); }
+        quote! { crate::loot::modifiers::discard(item); }
     }
 }
 

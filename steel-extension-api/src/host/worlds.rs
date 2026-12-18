@@ -1,19 +1,23 @@
 //! Host side of world visits, time, weather, item drops, entities and extension messaging.
-use super::{items::to_stack, players::find};
-use crate::{PlayerId, Position, World, items::ItemSpec, worlds::Weather};
-use glam::DVec3;
 use std::sync::Arc;
+
+use glam::DVec3;
+
 use steel_core::{
     entity::{Entity, RemovalReason, next_entity_id},
+    inventory::container::Container,
     server::Server as CoreServer,
-    world::World as CoreWorld,
+    world::{MAX_WORLD_BORDER_SIZE, MIN_WORLD_BORDER_SIZE, World as CoreWorld},
 };
 use steel_protocol::packets::{
     common::CCustomPayload,
     game::{CAddEntity, SoundSource},
 };
-use steel_registry::{RegistryEntry, sound_events, vanilla_entities};
+use steel_registry::{REGISTRY, RegistryEntry, sound_events, vanilla_entities};
 use steel_utils::Identifier;
+
+use super::{items::to_stack, players::find};
+use crate::{PlayerId, Position, World, items::ItemSpec, worlds::Weather};
 
 /// Vanilla `LightningBolt` thunder is heard from 10 000 blocks; the impact from nearby.
 const THUNDER_VOLUME: f32 = 10_000.0;
@@ -40,6 +44,34 @@ pub(crate) fn visit_world(
         .ok_or_else(|| format!("world {name} is not loaded"))?;
     callback(World::from_host(&world), token);
     Ok(())
+}
+
+pub(crate) fn request_block_chunks(
+    world: &CoreWorld,
+    positions: &[crate::BlockPos],
+) -> Result<crate::worlds::ChunkLease, String> {
+    use steel_core::chunk::{
+        chunk_request::{ChunkRequest, ChunkTicketKind},
+        status::ChunkStatus,
+    };
+    use steel_utils::{BlockPos, ChunkPos};
+
+    let chunks = positions
+        .iter()
+        .map(|pos| {
+            let block = BlockPos::new(pos.x, pos.y, pos.z);
+            if !world.is_in_valid_bounds(block) {
+                return Err("block position is outside world bounds".to_owned());
+            }
+            Ok(ChunkPos::from_block_pos(block))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let request = world.chunk_map.request_chunks(ChunkRequest {
+        positions: chunks,
+        status: ChunkStatus::Full,
+        ticket_kind: ChunkTicketKind::Extension,
+    });
+    Ok(crate::worlds::ChunkLease::from_request(request))
 }
 
 pub(crate) fn send_plugin_message(
@@ -74,6 +106,24 @@ pub(crate) fn set_day_time(world: &CoreWorld, ticks: i64) -> Result<(), String> 
         .ok_or_else(|| "this world does not track its day clock".to_owned())
 }
 
+pub(crate) fn set_world_border_size(
+    world: &CoreWorld,
+    size: f64,
+    ticks: i64,
+) -> Result<(), String> {
+    if !(MIN_WORLD_BORDER_SIZE..=MAX_WORLD_BORDER_SIZE).contains(&size) {
+        return Err(format!(
+            "world border size must be from {MIN_WORLD_BORDER_SIZE} to {MAX_WORLD_BORDER_SIZE}"
+        ));
+    }
+    let moved = if ticks > 0 {
+        world.lerp_world_border_size_between(world.world_border_size(), size, ticks)
+    } else {
+        world.set_world_border_size(size)
+    };
+    moved.map_err(|error| error.to_string())
+}
+
 pub(crate) fn weather(world: &CoreWorld) -> Weather {
     let level_data = world.level_data.read();
     match (level_data.is_raining(), level_data.is_thundering()) {
@@ -101,19 +151,129 @@ pub(crate) fn set_weather(
     Ok(())
 }
 
+pub(crate) fn take_ender_chest(
+    server: &CoreServer,
+    id: PlayerId,
+) -> Result<Vec<steel_registry::item_stack::ItemStack>, String> {
+    let player = find(server, id)?;
+    let items = {
+        let mut chest = player.ender_chest_inventory.lock();
+        let items = (0..chest.get_container_size())
+            .map(|slot| chest.remove_item_no_update(slot))
+            .filter(|item| !item.is_empty())
+            .collect();
+        chest.set_changed();
+        items
+    };
+    player.broadcast_inventory_changes();
+    Ok(items)
+}
+
+pub(crate) fn insert_stack(
+    server: &CoreServer,
+    id: PlayerId,
+    item: &steel_registry::item_stack::ItemStack,
+) -> Result<steel_registry::item_stack::ItemStack, String> {
+    let player = find(server, id)?;
+    let mut remaining = item.copy_with_count(item.count());
+    player.inventory.lock().add(&mut remaining);
+    player.broadcast_inventory_changes();
+    Ok(remaining)
+}
+
+pub(crate) fn drop_ender_chest(
+    world: &Arc<CoreWorld>,
+    id: PlayerId,
+    position: Position,
+) -> Result<(), String> {
+    let owner = world
+        .players
+        .get_by_uuid(&uuid::Uuid::from_bytes(id.bytes))
+        .filter(|player| player.id() == id.entity_id && !player.is_removed())
+        .ok_or("ender chest owner is no longer in this world")?;
+    let result = world.drop_container_contents(&owner.ender_chest_inventory, dvec(position));
+    owner.broadcast_inventory_changes();
+    result
+}
+
+pub(crate) fn drop_stack(
+    world: &Arc<CoreWorld>,
+    position: Position,
+    stack: steel_registry::item_stack::ItemStack,
+) -> Result<i32, String> {
+    let pos = dvec(position);
+    if !pos.is_finite() {
+        return Err("item position must be finite".into());
+    }
+    world
+        .try_spawn_item(pos, stack)
+        .map_err(|error| error.to_string())?
+        .map(|entity| entity.id())
+        .ok_or_else(|| "cannot drop an empty stack".into())
+}
+
 pub(crate) fn drop_item(
     world: &Arc<CoreWorld>,
     position: Position,
     item: &ItemSpec,
 ) -> Result<i32, String> {
-    let stack = to_stack(item)?;
+    let stack = to_stack(&REGISTRY, item)?;
     if stack.is_empty() {
         return Err("cannot drop an empty stack".into());
     }
+    drop_stack(world, position, stack)
+}
+
+pub(crate) fn count_dropped_items(
+    world: &CoreWorld,
+    center: Position,
+    radius: f64,
+    item: &str,
+) -> Result<u32, String> {
+    use steel_core::entity::entities::ItemEntity;
+    use steel_registry::{REGISTRY, RegistryExt as _};
+    use steel_utils::{Downcast as _, WorldAabb};
+
+    const MAX_QUERY_RADIUS: f64 = 128.0;
+    let center = dvec(center);
+    if !center.is_finite() || !(0.0..=MAX_QUERY_RADIUS).contains(&radius) {
+        return Err("item query needs a finite center and radius in 0–128".into());
+    }
+    let item = REGISTRY
+        .items
+        .by_key(&key(item)?)
+        .ok_or_else(|| format!("unknown item {item}"))?;
+    let min = center - DVec3::splat(radius);
+    let max = center + DVec3::splat(radius);
+    let bounds = WorldAabb::new(min.x, min.y, min.z, max.x, max.y, max.z);
+    let drops = world.get_entities_in_aabb_matching(&bounds, |entity| {
+        !entity.is_removed() && entity.entity_type() == &vanilla_entities::ITEM
+    });
+    let count = drops
+        .iter()
+        .filter_map(|entity| {
+            let stack = entity.as_ref().downcast_ref::<ItemEntity>()?.item();
+            stack.is(item).then(|| stack.count().cast_unsigned())
+        })
+        .fold(0u32, u32::saturating_add);
+    Ok(count)
+}
+
+pub(crate) fn drop_item_with_velocity(
+    world: &Arc<CoreWorld>,
+    position: Position,
+    item: &ItemSpec,
+    velocity: Position,
+) -> Result<i32, String> {
+    let (position, velocity) = (dvec(position), dvec(velocity));
+    if !position.is_finite() || !velocity.is_finite() {
+        return Err("item position and velocity must be finite".into());
+    }
+    let stack = to_stack(&REGISTRY, item)?;
     world
-        .spawn_item(dvec(position), stack)
+        .spawn_item_with_velocity(position, stack, velocity)
         .map(|entity| entity.id())
-        .ok_or_else(|| "the item entity could not spawn".into())
+        .ok_or_else(|| "could not spawn the dropped item".into())
 }
 
 pub(crate) fn remove_entity(world: &CoreWorld, entity_id: i32) -> Result<bool, String> {

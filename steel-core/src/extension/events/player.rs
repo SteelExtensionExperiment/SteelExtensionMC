@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use glam::DVec3;
-use steel_utils::Identifier;
 use text_components::TextComponent;
 use uuid::Uuid;
+
+use steel_utils::Identifier;
 
 use super::Event;
 use crate::{player::Player, world::World};
@@ -140,15 +141,49 @@ impl Event for PlayerTeleportEvent {
     }
 }
 
-/// A player died. `None` suppresses the death message.
+/// Decisions applied during server death processing.
+pub struct DeathOptions {
+    /// Broadcast death message, or `None` to suppress it.
+    pub message: Option<TextComponent>,
+    /// Spawn inventory stacks when the inventory would be lost.
+    pub drop_items: bool,
+    /// Start the normal respawn request immediately.
+    pub immediate_respawn: bool,
+}
+
+/// A player died.
 pub struct PlayerDeathEvent {
+    /// Damage type of the lethal hit, independent of the entity credited.
+    pub damage_type: &'static steel_registry::damage_type::DamageType,
     /// Dead player.
     pub player: Arc<Player>,
-    /// Death message.
-    pub message: Option<TextComponent>,
+    /// Living entity with kill credit, including combat that led to a fall or void death.
+    pub killer: Option<super::EntityInfo>,
+    /// Mutable decisions for this death.
+    pub options: DeathOptions,
 }
 
 impl Event for PlayerDeathEvent {}
+
+impl PlayerDeathEvent {
+    /// Whether inventory loss and item spawning are enabled for this death.
+    #[must_use]
+    pub fn has_inventory_drops(&self) -> bool {
+        self.options.drop_items
+            && self
+                .player
+                .loses_inventory_on_death(&self.player.get_world())
+    }
+
+    /// Removes equipment and inventory once, preserving native vanishing and retention rules.
+    pub fn take_inventory_drops(&mut self) -> Vec<steel_registry::item_stack::ItemStack> {
+        if self.has_inventory_drops() {
+            self.player.inventory.lock().take_death_drops()
+        } else {
+            Vec::new()
+        }
+    }
+}
 
 /// A player respawned after death or the end credits. The player is the respawned replacement,
 /// which has a new entity ID.
@@ -244,6 +279,24 @@ pub struct PlayerSwapHandsEvent {
 }
 
 impl Event for PlayerSwapHandsEvent {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled
+    }
+}
+
+/// A player's active use timer finished, before native effects and consumption.
+pub struct PlayerFinishUseEvent {
+    /// Player who completed the use duration.
+    pub player: Arc<Player>,
+    /// Hand holding the active stack.
+    pub hand: steel_utils::types::InteractionHand,
+    /// Stack immediately before the native use completes.
+    pub item: steel_registry::item_stack::ItemStack,
+    /// Skip native completion and leave inventory changes to the handler.
+    pub cancelled: bool,
+}
+
+impl Event for PlayerFinishUseEvent {
     fn is_cancelled(&self) -> bool {
         self.cancelled
     }
@@ -348,5 +401,50 @@ pub struct FoodLevelChangeEvent {
 impl Event for FoodLevelChangeEvent {
     fn is_cancelled(&self) -> bool {
         self.cancelled
+    }
+}
+#[cfg(test)]
+mod death_drop_tests {
+    use std::sync::Arc;
+
+    use steel_registry::{
+        init_vanilla_registry, item_stack::ItemStack, vanilla_damage_types,
+        vanilla_game_rules::KEEP_INVENTORY, vanilla_items,
+    };
+
+    use super::{DeathOptions, PlayerDeathEvent};
+    use crate::{
+        inventory::container::Container,
+        test_support::{TestPlayerBuilder, fresh_test_world},
+    };
+
+    #[test]
+    fn retained_inventory_and_claimed_death_drops_are_mutually_exclusive() {
+        init_vanilla_registry();
+        let fixture = fresh_test_world("death_drop_owner");
+        let world = &fixture.world;
+        let player = TestPlayerBuilder::new(Arc::clone(world), "DropOwner", 1).build();
+        let stack = ItemStack::with_count(&vanilla_items::DIAMOND, 3);
+        player.inventory.lock().set_item(0, stack.clone());
+        let mut event = PlayerDeathEvent {
+            player,
+            killer: None,
+            damage_type: &vanilla_damage_types::FALL,
+            options: DeathOptions {
+                message: None,
+                drop_items: true,
+                immediate_respawn: false,
+            },
+        };
+        world.set_game_rule(&KEEP_INVENTORY, true);
+        assert!(event.take_inventory_drops().is_empty());
+        assert_eq!(event.player.inventory.lock().get_item(0), &stack);
+        world.set_game_rule(&KEEP_INVENTORY, false);
+        event.options.drop_items = false;
+        assert!(event.take_inventory_drops().is_empty());
+        event.options.drop_items = true;
+        assert_eq!(event.take_inventory_drops(), [stack]);
+        assert!(event.take_inventory_drops().is_empty());
+        assert!(event.player.inventory.lock().get_item(0).is_empty());
     }
 }

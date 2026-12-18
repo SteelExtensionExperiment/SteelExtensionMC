@@ -1,6 +1,9 @@
 //! Vanilla `Display.TextDisplay`: renders a text component.
 
+use std::sync::{Arc, Weak};
+
 use bitflags::bitflags;
+use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
@@ -8,13 +11,17 @@ use text_components::TextComponent;
 
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::vanilla_entities;
 use steel_registry::vanilla_entity_data::TextDisplayEntityData;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 
 use super::DisplayBase;
 use crate::entity::layer::DisplayLayer;
-use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
+use crate::entity::{
+    Entity, EntityBase, EntityProps, EntityTable, FromEntityBase, WeakSelf, entity,
+};
+use crate::world::World;
 
 /// The default line width of text shown by a text display.
 pub const DEFAULT_LINE_WIDTH: i32 = 200;
@@ -39,6 +46,9 @@ pub struct TextDisplayEntity {
     #[entity(component)]
     display: DisplayBase,
     entity_data: SyncMutex<TextDisplayEntityData>,
+    /// `false` for Steel-owned holograms, which are rebuilt from their registry
+    /// record instead of being saved with the chunk.
+    persistent: bool,
 }
 
 impl FromEntityBase for TextDisplayEntity {
@@ -49,16 +59,33 @@ impl FromEntityBase for TextDisplayEntity {
             entity_type,
             display: DisplayBase,
             entity_data: SyncMutex::new(TextDisplayEntityData::new()),
+            persistent: true,
         }
     }
 }
 
 impl EntityTable for TextDisplayEntity {
     type Layer = DisplayLayer;
-    const ENTITY: EntityProps<Self> = super::entity_props();
+    const ENTITY: EntityProps<Self> = EntityProps {
+        is_persistent: |this| this.persistent && entity::is_persistent(this),
+        ..super::entity_props()
+    };
 }
 
 impl TextDisplayEntity {
+    /// Creates a text display that is never saved with its chunk.
+    #[must_use]
+    pub fn new_hologram(id: i32, position: DVec3, world: Weak<World>) -> Arc<Self> {
+        let entity_type: EntityTypeRef = &vanilla_entities::TEXT_DISPLAY;
+        WeakSelf::build(|this| Self {
+            persistent: false,
+            ..Self::from_base(
+                EntityBase::new(id, position, entity_type.dimensions, world, this),
+                entity_type,
+            )
+        })
+    }
+
     /// Gets a copy of the text component currently displayed by this text display.
     #[must_use]
     pub fn text(&self) -> TextComponent {

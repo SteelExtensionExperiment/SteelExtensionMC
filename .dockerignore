@@ -1,5 +1,24 @@
 .github
 .git
+.idea
+.claude
+.logs
+/target
+**/target
+
+# Runtime state, mounted by docker-compose.yml
+/config
+/saves
+/extensions
+/.tmp
+
+# Not part of the server build (extension-example and host-* are separate workspaces/worktrees)
+/extension-example
+/host-*
+/specs
+/doc
+/nix
+/stabby/**/target
 /target
 /tools/class-flattener/target
 /steel-registry/src/generated

@@ -822,9 +822,11 @@ impl ServerEntityMovementSyncState {
     ) {
         self.teleport_delay = self.teleport_delay.wrapping_add(1);
 
-        let position_changed = self.position.position_changed(update.position);
-        let should_send_position =
-            position_changed || self.tick_count % FORCED_POS_UPDATE_PERIOD == 0;
+        let arrow = update.entity_type.is_abstract_arrow;
+        let should_send_rotation = arrow || should_send_rotation;
+        let should_send_position = arrow
+            || self.position.position_changed(update.position)
+            || self.tick_count % FORCED_POS_UPDATE_PERIOD == 0;
 
         let force_full = update.requires_precise_position
             || self.teleport_delay > FORCED_TELEPORT_PERIOD
@@ -1309,6 +1311,24 @@ mod tests {
             has_dirty_entity_data: false,
             force_velocity_sync: false,
             projectile_acceleration_power: None,
+        }
+    }
+
+    #[test]
+    fn embedded_arrow_sends_position_and_rotation_at_each_tracking_interval() {
+        let mut state = server_state(2);
+        let mut update = server_update(DVec3::ZERO, DVec3::ZERO);
+        update.entity_type = &vanilla_entities::ARROW;
+        for due in [true, false, true] {
+            let packets = state.record_send_changes(update).packets;
+            if due {
+                assert!(matches!(
+                    packets.as_slice(),
+                    [EntityMovementSyncPacket::PositionRotation(_)]
+                ));
+            } else {
+                assert!(packets.is_empty());
+            }
         }
     }
 

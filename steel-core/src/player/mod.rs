@@ -6,6 +6,7 @@ pub mod bot;
 pub mod chat;
 pub mod chunk_sender;
 pub(crate) mod client_blocks;
+mod combat_profile;
 /// This module contains the `PlayerConnection` trait that abstracts network connections.
 pub mod connection;
 mod container_counter;
@@ -108,7 +109,7 @@ use crate::entity::{
     MobEffectSyncChange, MobEffectSyncPacket, RemovalReason, SharedEntity, apply_entity_look_at,
     get_kill_credit, start_riding_entities,
 };
-use crate::extension::events::PlayerDeathEvent;
+use crate::extension::events::{DeathOptions, EntityInfo as EventEntityInfo, PlayerDeathEvent};
 use crate::fluid::get_fluid_state;
 use crate::inventory::container::Container;
 use crate::inventory::equipment::{EntityEquipment, EquipmentSlot, EquipmentSlotType};
@@ -190,6 +191,12 @@ pub struct Player {
     pub(crate) server: Weak<Server>,
     /// Runtime configuration shared with the server.
     pub(crate) config: Arc<RuntimeConfig>,
+    /// Active per-player combat profile (Modern vs. Classic 1.8 mechanics).
+    pub(crate) combat_profile: SyncMutex<crate::combat::CombatProfile>,
+    /// Tracks whether the player has reset sprint since their last sprint-knockback hit (W-tap).
+    pub(crate) sprint_knockback_ready: AtomicBool,
+    /// Tracks whether the client currently has the no-collision scoreboard team active.
+    pub(crate) collision_team_synced: AtomicBool,
 
     /// Common entity fields (id, uuid, position, rotation, removal, callback).
     base: EntityBase,
@@ -570,6 +577,20 @@ impl Player {
         if item.is_empty() {
             return;
         }
+        let event = self.fire_event(
+            |events| &events.finish_use,
+            |player| crate::extension::events::PlayerFinishUseEvent {
+                player,
+                hand,
+                item: item.clone(),
+                cancelled: false,
+            },
+        );
+        if event.is_some_and(|event| event.cancelled || !self.inventory.lock().holds_use_item(hand))
+        {
+            self.stop_using_item();
+            return;
+        }
         let stack_before_finish = item.clone();
         let result = behavior.finish_using(&mut item, &world, user);
 
@@ -704,6 +725,9 @@ impl Player {
 
             world: Arc::clone(&world),
             server,
+            combat_profile: SyncMutex::new(config.combat.default_profile()),
+            sprint_knockback_ready: AtomicBool::new(true),
+            collision_team_synced: AtomicBool::new(false),
             config,
             base: EntityBase::for_player(
                 entity_id,
@@ -1024,7 +1048,19 @@ impl Player {
         let death_message = self.living().get_death_message();
 
         let death_message = show_death_messages.then_some(death_message);
-        let death_message = self.fire_death_event(&world, death_message);
+        let DeathOptions {
+            message: death_message,
+            drop_items,
+            immediate_respawn,
+        } = self.fire_death_event(
+            &world,
+            source,
+            DeathOptions {
+                message: death_message,
+                drop_items: true,
+                immediate_respawn: world.get_game_rule(&IMMEDIATE_RESPAWN),
+            },
+        );
 
         self.send_packet(CPlayerCombatKill {
             player_id: self.id(),
@@ -1041,10 +1077,12 @@ impl Player {
             });
         }
 
-        if !world.get_game_rule(&KEEP_INVENTORY) && self.game_mode() != GameType::Spectator {
+        if self.loses_inventory_on_death(&world) {
             let drops = self.inventory.lock().take_death_drops();
-            for item in drops {
-                let _ = self.spawn_dropped_item(item, true, false);
+            if drop_items {
+                for item in drops {
+                    let _ = self.spawn_dropped_item(item, true, false);
+                }
             }
 
             let reward = self.experience.lock().death_xp_reward();
@@ -1068,29 +1106,42 @@ impl Player {
         self.set_ticks_frozen(0);
         self.living().recheck_combat_status();
 
-        if world.get_game_rule(&IMMEDIATE_RESPAWN) {
+        if immediate_respawn {
             self.respawn();
         }
     }
 
-    /// Fires the death event; returns the death message to show, if any.
+    /// Whether this death removes inventory and awards death experience.
+    pub(crate) fn loses_inventory_on_death(&self, world: &World) -> bool {
+        !world.get_game_rule(&KEEP_INVENTORY) && self.game_mode() != GameType::Spectator
+    }
+
+    /// Lets extensions adjust one death before inventory drops and respawn.
     fn fire_death_event(
         &self,
         world: &World,
-        message: Option<TextComponent>,
-    ) -> Option<TextComponent> {
+        source: &DamageSource,
+        options: DeathOptions,
+    ) -> DeathOptions {
         let Some(events) = world.events() else {
-            return message;
+            return options;
         };
         if events.death.is_empty() {
-            return message;
+            return options;
         }
         let Some(player) = self.shared_player() else {
-            return message;
+            return options;
         };
-        let mut event = PlayerDeathEvent { player, message };
+        let killer = get_kill_credit(&self.living(), world)
+            .map(|entity| EventEntityInfo::of(entity.as_ref()));
+        let mut event = PlayerDeathEvent {
+            damage_type: source.damage_type,
+            player,
+            killer,
+            options,
+        };
         events.death.fire(&mut event);
-        event.message
+        event.options
     }
 
     /// Returns whether the Player can eat

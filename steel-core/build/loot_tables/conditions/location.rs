@@ -35,15 +35,22 @@ struct LocationPredicate {
 
 impl CompileCondition for LocationCheck {
     fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
+        let Self {
+            offset_x,
+            offset_y,
+            offset_z,
+            ..
+        } = self;
+        let offset = quote! { [#offset_x, #offset_y, #offset_z] };
         let Some(predicate) = &self.predicate else {
-            return quote! { ctx.origin.is_some() };
+            return quote! { crate::loot::predicates::location_check(ctx, #offset, None)? };
         };
         if let Some(field) = predicate.unsupported.keys().next() {
             let operation = format!("minecraft:location_check predicate {field}");
             return quote! { ctx.origin.is_some() && ctx.unsupported::<bool>(#operation)? };
         }
         let Some(biomes) = &predicate.biomes else {
-            return quote! { ctx.origin.is_some() };
+            return quote! { crate::loot::predicates::location_check(ctx, #offset, None)? };
         };
         let matches = match biomes {
             HolderSet::Single(key) if key.starts_with('#') => {
@@ -64,25 +71,8 @@ impl CompileCondition for LocationCheck {
         } else {
             quote! { biome }
         };
-        let Self {
-            offset_x,
-            offset_y,
-            offset_z,
-            ..
-        } = self;
         quote! {
-            if let Some(origin) = ctx.origin {
-                let Some(world) = ctx.world else {
-                    return ctx.unsupported("minecraft:location_check requires a world");
-                };
-                let pos = steel_utils::BlockPos::containing(
-                    origin.x + f64::from(#offset_x),
-                    origin.y + f64::from(#offset_y),
-                    origin.z + f64::from(#offset_z),
-                );
-                crate::loot::predicates::location_biome(world, pos)
-                    .is_some_and(|#binding| #matches)
-            } else { false }
+            crate::loot::predicates::location_check(ctx, #offset, Some(&|#binding: steel_registry::biome::BiomeRef| #matches))?
         }
     }
 }

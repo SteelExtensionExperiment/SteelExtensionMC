@@ -1,7 +1,6 @@
 use steel_registry::{RegistryEntry, RegistryExt, item_stack::ItemStack};
 use steel_utils::Identifier;
 
-use super::behavior_registry::VANILLA_TABLES;
 use super::output::StackSplitter;
 use super::{
     GeneratedLoot, LOOT_TABLES, LootAsyncOutput, LootContext, LootOutput, OperationError,
@@ -46,11 +45,8 @@ impl LootTable {
             log::warn!("Detected infinite loop in loot table {}", self.key);
             return Ok(());
         };
-        let registry = context.tables.unwrap_or(&VANILLA_TABLES);
-        let Some(function) = registry.async_functions.get(&self.key).copied() else {
-            return Err(OperationError::MissingTable(self.key.clone()));
-        };
-        function(context, output).await
+        let registry = context.tables.unwrap_or_else(|| LOOT_TABLES.behaviors());
+        registry.emit_async(&self.key, context, output).await
     }
 
     /// Collects and splits output into legal item stack sizes.
@@ -83,19 +79,18 @@ impl LootTable {
         context: &mut LootContext<'_>,
         output: &mut LootOutput<'_>,
     ) -> OperationResult<()> {
-        let registry = context.tables.unwrap_or(&VANILLA_TABLES);
-        let Some(function) = registry.functions.get(&self.key).copied() else {
-            return Err(if registry.async_functions.contains_key(&self.key) {
-                OperationError::RequiresResumption(self.key.clone())
-            } else {
-                OperationError::MissingTable(self.key.clone())
-            });
-        };
+        let registry = context.tables.unwrap_or_else(|| LOOT_TABLES.behaviors());
+        if registry.requires_resumption(&self.key) {
+            return Err(OperationError::RequiresResumption(self.key.clone()));
+        }
+        if !registry.contains(&self.key) {
+            return Err(OperationError::MissingTable(self.key.clone()));
+        }
         let Some(_visit) = context.visited.enter(&self.key) else {
             log::warn!("Detected infinite loop in loot table {}", self.key);
             return Ok(());
         };
-        function(context, output)
+        registry.emit(&self.key, context, output)
     }
 
     /// Collects direct tables into legal stack sizes; world-dependent tables

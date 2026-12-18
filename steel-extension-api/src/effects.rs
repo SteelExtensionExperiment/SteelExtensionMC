@@ -9,8 +9,9 @@
 //!
 //! Sounds accept any sound event key, including resource-pack sounds.
 
-use crate::Position;
 use stabby::string::String as ApiString;
+
+use crate::Position;
 
 /// One particle burst.
 #[stabby::stabby]
@@ -184,14 +185,14 @@ impl Effect {
 #[stabby::host_api]
 /// Effect bindings on `World` and `Server`.
 pub mod api {
-    use super::{Effect, Particle, SoundCategory};
-    use crate::{ApiResult, PlayerId, Position, Server, World};
     use stabby::str::Str;
     #[cfg(feature = "host")]
     use stabby::string::String as ApiString;
 
+    use super::{Effect, Particle, SoundCategory};
     #[cfg(feature = "host")]
     use crate::host::effects as host;
+    use crate::{ApiResult, PlayerId, Position, Server, World};
 
     impl<'a> World<'a> {
         /// Sends a particle burst to nearby players; returns how many received it.
@@ -248,6 +249,13 @@ pub mod api {
         /// Removes a potion effect; returns whether it was active.
         pub fn remove_effect(&self, player: PlayerId, effect: Str<'_>) -> ApiResult<bool> {
             host::remove_effect(self.host(), player, effect.as_str())
+                .map_err(ApiString::from)
+                .into()
+        }
+
+        /// Whether the player currently has this status effect.
+        pub fn has_effect(&self, player: PlayerId, effect: Str<'_>) -> ApiResult<bool> {
+            host::has_effect(self.host(), player, effect.as_str())
                 .map_err(ApiString::from)
                 .into()
         }

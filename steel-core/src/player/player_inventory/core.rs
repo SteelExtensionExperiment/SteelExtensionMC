@@ -40,6 +40,22 @@ unsafe impl DowncastType for PlayerInventory {
 }
 
 impl PlayerInventory {
+    /// Applies changes to an isolated copy. Only changed slots are written to the live
+    /// inventory, and only when the edit succeeds. Slot writers preserve hand bookkeeping.
+    pub fn try_edit_slots<E>(
+        &mut self,
+        edit: impl FnOnce(&mut dyn Container) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut staged = self.replacement_copy();
+        edit(&mut staged)?;
+        for (index, item) in staged.items.into_iter().enumerate() {
+            if !ItemStack::matches(&self.items[index], &item) {
+                self.set_item(index, item);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn take_death_drops(&mut self) -> Vec<ItemStack> {
         (0..self.get_container_size())
             .filter_map(|slot| {

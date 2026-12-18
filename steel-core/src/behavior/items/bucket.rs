@@ -159,110 +159,138 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
     }
 
     let clicked_state = context.world.get_block_state(clicked_pos);
-    let is_sneaking = context.player.is_crouching();
-    // Only water itself enters liquid containers, not water-tagged fluids.
-    let is_water_bucket = fluid == &vanilla_fluids::WATER;
-
-    // `check_sneak` is false for the secondary attempt, which ignores sneaking.
-    let try_place_fluid = |pos: BlockPos, check_sneak: bool| -> bool {
-        if !context.world.is_in_valid_bounds(pos) {
-            return false;
-        }
-
-        let state = context.world.get_block_state(pos);
-        let fluid_state = state.get_fluid_state();
-
-        // When sneaking, only air accepts the fluid here; other blocks redirect to the
-        // neighbor through the secondary attempt.
-        if check_sneak && is_sneaking && !state.get_block().config.is_air {
-            return false;
-        }
-
-        let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
-        let is_liquid_container = state.is_liquid_container();
-        let can_place_liquid = is_liquid_container
-            && behavior.can_place_liquid_with_player(state, fluid, Some(context.player));
-        let can_replace = state.can_be_replaced_by_fluid(fluid);
-
-        if !can_replace && !can_place_liquid {
-            return false;
-        }
-
-        // Match evaporation for both water-tagged fluids and extension fluids
-        // that the client predicts as water.
-        // TODO: Read the per-position WATER_EVAPORATES attribute once Steel has environment attributes.
-        if (is_water_fluid(fluid) || is_water_fluid(client_fluid(fluid)))
-            && context.world.dimension_type.water_evaporates
-        {
-            context
-                .world
-                .level_event(level_events::PARTICLES_WATER_EVAPORATING, pos, 0, None);
-            context.world.play_block_sound(
-                &sound_events::BLOCK_FIRE_EXTINGUISH,
-                pos,
-                0.5,
-                2.6 + (rand::random::<f32>() - rand::random::<f32>()) * 0.8,
-                Some(context.player.id()),
-            );
-            return true;
-        }
-
-        if is_water_bucket && is_liquid_container {
-            let source_water = FluidState::source(&vanilla_fluids::WATER);
-            behavior.place_liquid(context.world, pos, state, source_water);
-            play_empty_sound_and_event(context, pos, fluid);
-            return true;
-        }
-
-        // Containers that accept a fluid other than water get overwritten here too.
-        // An existing source of the same fluid just consumes the bucket.
-        let is_same_fluid = FLUID_BEHAVIORS
-            .get_behavior(fluid)
-            .is_same(fluid_state.fluid_id);
-
-        if is_same_fluid && fluid_state.is_source() {
-            play_empty_sound_and_event(context, pos, fluid);
-            return true;
-        }
-
-        // Destroy non-liquid replaceable blocks first so they drop their items.
-        if can_replace && !state.get_block().config.liquid && !state.get_block().config.is_air {
-            context.player.get_world().destroy_block(pos, true);
-        }
-
-        let fluid_state_to_place = fluid_state_to_block(FluidState::source(fluid));
-        if context
-            .world
-            .set_block(pos, fluid_state_to_place, UpdateFlags::UPDATE_ALL_IMMEDIATE)
-        {
-            let tick_delay = FLUID_BEHAVIORS
-                .get_behavior(fluid)
-                .tick_delay(context.world);
-            context
-                .world
-                .schedule_fluid_tick_default(pos, fluid, tick_delay);
-
-            play_empty_sound_and_event(context, pos, fluid);
-
-            return true;
-        }
-        false
-    };
-
     // If the primary attempt fails, the secondary one retries at the offset position,
     // whatever the bucket.
-    let primary_pos =
-        filled_bucket_primary_pos(clicked_state, clicked_pos, direction, is_water_bucket);
+    let primary_pos = filled_bucket_primary_pos(
+        clicked_state,
+        clicked_pos,
+        direction,
+        fluid == &vanilla_fluids::WATER,
+    );
 
-    if !try_place_fluid(primary_pos, true)
-        && !try_place_fluid(direction.relative(clicked_pos), false)
-    {
+    let mut result = empty_bucket_at(context, fluid, primary_pos, context.player.is_crouching());
+    if result == InteractionResult::Pass {
+        result = empty_bucket_at(context, fluid, direction.relative(clicked_pos), false);
+    }
+    if result != InteractionResult::Success {
         return InteractionResult::Fail;
     }
 
     let result_stack = filled_bucket_success_stack(context);
     create_filled_result(context, result_stack, true);
     InteractionResult::Success
+}
+
+/// A pass allows the bucket to try the neighboring block. A cancelled use ends here.
+fn empty_bucket_at(
+    context: &UseItemContext<'_>,
+    fluid: FluidRef,
+    pos: BlockPos,
+    sneaking: bool,
+) -> InteractionResult {
+    if !context.world.is_in_valid_bounds(pos) {
+        return InteractionResult::Pass;
+    }
+
+    let state = context.world.get_block_state(pos);
+    let fluid_state = state.get_fluid_state();
+
+    // When sneaking, only air accepts the fluid here; other blocks redirect to the
+    // neighbor through the secondary attempt.
+    if sneaking && !state.get_block().config.is_air {
+        return InteractionResult::Pass;
+    }
+
+    let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
+    let is_liquid_container = state.is_liquid_container();
+    let can_place_liquid = is_liquid_container
+        && behavior.can_place_liquid_with_player(state, fluid, Some(context.player));
+    let can_replace = state.can_be_replaced_by_fluid(fluid);
+
+    if !can_replace && !can_place_liquid {
+        return InteractionResult::Pass;
+    }
+
+    if let Some(events) = context.world.events()
+        && let Some(event) = crate::extension::Events::fire_if(&events.bucket_empty, || {
+            crate::extension::events::BucketEmptyEvent {
+                player: std::sync::Arc::clone(context.player),
+                pos,
+                fluid,
+                cancelled: false,
+            }
+        })
+        && event.cancelled
+    {
+        context
+            .player
+            .send_packet(steel_protocol::packets::game::CBlockUpdate {
+                pos,
+                block_state: context.world.get_block_state(pos),
+            });
+        context.player.send_inventory_to_remote();
+        return InteractionResult::Fail;
+    }
+
+    // Match evaporation for both water-tagged fluids and extension fluids
+    // that the client predicts as water.
+    // TODO: Read the per-position WATER_EVAPORATES attribute once Steel has environment attributes.
+    if (is_water_fluid(fluid) || is_water_fluid(client_fluid(fluid)))
+        && context.world.dimension_type.water_evaporates
+    {
+        context
+            .world
+            .level_event(level_events::PARTICLES_WATER_EVAPORATING, pos, 0, None);
+        context.world.play_block_sound(
+            &sound_events::BLOCK_FIRE_EXTINGUISH,
+            pos,
+            0.5,
+            2.6 + (rand::random::<f32>() - rand::random::<f32>()) * 0.8,
+            Some(context.player.id()),
+        );
+        return InteractionResult::Success;
+    }
+
+    if fluid == &vanilla_fluids::WATER && is_liquid_container {
+        let source_water = FluidState::source(&vanilla_fluids::WATER);
+        behavior.place_liquid(context.world, pos, state, source_water);
+        play_empty_sound_and_event(context, pos, fluid);
+        return InteractionResult::Success;
+    }
+
+    // Containers that accept a fluid other than water get overwritten here too.
+    // An existing source of the same fluid just consumes the bucket.
+    let is_same_fluid = FLUID_BEHAVIORS
+        .get_behavior(fluid)
+        .is_same(fluid_state.fluid_id);
+
+    if is_same_fluid && fluid_state.is_source() {
+        play_empty_sound_and_event(context, pos, fluid);
+        return InteractionResult::Success;
+    }
+
+    // Destroy non-liquid replaceable blocks first so they drop their items.
+    if can_replace && !state.get_block().config.liquid && !state.get_block().config.is_air {
+        context.player.get_world().destroy_block(pos, true);
+    }
+
+    let fluid_state_to_place = fluid_state_to_block(FluidState::source(fluid));
+    if context
+        .world
+        .set_block(pos, fluid_state_to_place, UpdateFlags::UPDATE_ALL_IMMEDIATE)
+    {
+        let tick_delay = FLUID_BEHAVIORS
+            .get_behavior(fluid)
+            .tick_delay(context.world);
+        context
+            .world
+            .schedule_fluid_tick_default(pos, fluid, tick_delay);
+
+        play_empty_sound_and_event(context, pos, fluid);
+
+        return InteractionResult::Success;
+    }
+    InteractionResult::Pass
 }
 
 /// Whether the player may use the held bucket against the `direction` face of `pos`.

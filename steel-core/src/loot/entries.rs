@@ -1,4 +1,7 @@
-use super::{LootContext, LootModifier, LootOutput, OperationResult};
+use super::{
+    LootContext, LootModifier, LootOutput, OperationResult,
+    numbers::{luck_weight, weighted_index},
+};
 
 type CreateItems =
     dyn Fn(&mut LootContext<'_>, &mut LootOutput<'_>) -> OperationResult<()> + Send + Sync;
@@ -22,7 +25,7 @@ impl LootCandidate {
         + 'static,
     ) -> Self {
         Self {
-            weight: (weight as f32 + quality as f32 * luck).floor().max(0.0) as i32,
+            weight: luck_weight(weight, quality, luck),
             create: Box::new(create),
             modifiers: Vec::new(),
         }
@@ -52,26 +55,13 @@ impl LootCandidate {
         context: &mut LootContext<'_>,
         output: &mut LootOutput<'_>,
     ) -> OperationResult<()> {
-        let mut positive = candidates.iter().filter(|candidate| candidate.weight > 0);
-        let Some(first) = positive.next() else {
-            return Ok(());
-        };
-        let Some(second) = positive.next() else {
-            return first.create_items(context, output);
-        };
-        let total = positive.fold(first.weight.wrapping_add(second.weight), |sum, entry| {
-            sum.wrapping_add(entry.weight)
-        });
-        if total == 0 {
-            return Ok(());
+        let weights: Vec<i32> = candidates
+            .iter()
+            .map(|candidate| candidate.weight)
+            .collect();
+        match weighted_index(&weights, context.rng) {
+            Some(index) => candidates[index].create_items(context, output),
+            None => Ok(()),
         }
-        let mut choice = context.rng.next_i32_bounded(total);
-        for candidate in candidates.iter().filter(|candidate| candidate.weight > 0) {
-            choice -= candidate.weight;
-            if choice < 0 {
-                return candidate.create_items(context, output);
-            }
-        }
-        Ok(())
     }
 }

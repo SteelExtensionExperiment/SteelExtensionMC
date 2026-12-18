@@ -42,13 +42,14 @@ const fn equipment_to_slot(slot: EquipmentSlot, selected: u8) -> usize {
 }
 
 impl PlayerInventory {
+    pub(crate) const fn hand_slot_index(&self, hand: InteractionHand) -> usize {
+        self.equipment_slot_index(hand_to_equipment_slot(hand))
+    }
+
     /// Gets the item in the specified hand.
     #[must_use]
     pub fn get_item_in_hand(&self, hand: InteractionHand) -> &ItemStack {
-        match hand {
-            InteractionHand::MainHand => self.get_selected_item(),
-            InteractionHand::OffHand => self.get_offhand_item(),
-        }
+        self.get_item(self.hand_slot_index(hand))
     }
 
     /// Gets the item in the specified hand.

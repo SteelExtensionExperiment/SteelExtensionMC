@@ -138,7 +138,11 @@ pub fn blocked_by_item<E: Parts>(
     _damage: f32,
     fully_blocked: bool,
 ) {
-    if !fully_blocked {
+    let classic_auto_block = defender.as_player().is_some_and(|player| {
+        let profile = player.combat_profile();
+        profile.is_classic() && profile.auto_sword_blocking
+    });
+    if !fully_blocked && !classic_auto_block {
         let delta = defender.position() - entity.living().position();
         defender.knockback(PARTIAL_BLOCK_KNOCKBACK, delta.x, delta.z);
     }

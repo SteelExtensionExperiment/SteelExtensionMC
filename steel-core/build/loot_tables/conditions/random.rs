@@ -16,7 +16,7 @@ impl CompileCondition for RandomChance {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream {
         let Self { chance, .. } = self;
         let chance = compiler.float_provider(chance);
-        quote! {{ let probability = #chance; ctx.rng.next_f32() < probability }}
+        quote! {{ let probability = #chance; crate::loot::predicates::random_chance(ctx.rng, probability) }}
     }
 }
 

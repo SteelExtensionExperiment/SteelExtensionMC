@@ -25,6 +25,61 @@ pub(crate) struct ImpactAccess<'a> {
     pub hit: &'a ProjectileHit,
 }
 
+pub(crate) fn thrown_position(
+    world: &CoreWorld,
+    player: crate::players::Uuid,
+    id: i32,
+) -> Option<Position> {
+    use steel_utils::Downcast as _;
+    let entity = world.get_entity_by_id(id)?;
+    let projectile = entity.as_ref().downcast_ref::<ExtensionProjectile>()?;
+    let owner = projectile.projectile().owner()?;
+    if projectile.is_removed() || owner.uuid().as_bytes() != &player.bytes {
+        return None;
+    }
+    let pos = projectile.position();
+    Some(Position {
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+    })
+}
+
+pub(crate) fn spawn_primed_tnt(
+    world: &Arc<CoreWorld>,
+    id: PlayerId,
+    pos: crate::BlockPos,
+    fuse: i32,
+) -> Result<i32, String> {
+    let owner = world
+        .players
+        .get_by_uuid(&uuid::Uuid::from_bytes(id.bytes))
+        .filter(|p| p.id() == id.entity_id && !p.is_removed())
+        .ok_or("TNT owner is not in this world")?;
+    let pos = steel_utils::BlockPos::new(pos.x, pos.y, pos.z);
+    steel_core::behavior::blocks::TntBlock::spawn_primed(world, pos, Some(owner.as_ref()), fuse)
+}
+
+pub(crate) fn explode(access: &ImpactAccess<'_>, radius: f32, fire: bool) -> Result<(), String> {
+    use steel_core::world::{ExplosionInteraction, ExplosionOptions};
+    use steel_registry::vanilla_game_rules::MOB_GRIEFING;
+    if !radius.is_finite() || radius <= 0.0 {
+        return Err("explosion radius must be positive and finite".into());
+    }
+    let mut options =
+        ExplosionOptions::new(access.hit.location(), radius, ExplosionInteraction::Mob);
+    options.source = Some(
+        access
+            .projectile
+            .base()
+            .shared()
+            .ok_or("projectile is no longer alive")?,
+    );
+    options.fire = fire && access.world.get_game_rule(&MOB_GRIEFING);
+    access.world.explode(options);
+    Ok(())
+}
+
 pub(crate) fn hurt_target(
     access: &ImpactAccess<'_>,
     cause: &str,
@@ -105,7 +160,7 @@ pub(crate) fn launch(
         .get_by_uuid(&uuid::Uuid::from_bytes(id.bytes))
         .filter(|p| p.id() == id.entity_id && !p.is_removed())
         .ok_or("shooter is not in this world")?;
-    let item = super::items::to_stack(item)?;
+    let item = super::items::to_stack(&steel_registry::REGISTRY, item)?;
     if item.is_empty() {
         return Err("projectile rendering needs a nonempty item".into());
     }

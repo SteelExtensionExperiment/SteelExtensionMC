@@ -154,6 +154,9 @@ impl ChangedLightSections {
 pub struct ChunkHolder {
     data: OnceLock<Chunk>,
     published_status: AtomicU8,
+    /// Saved status of a chunk loaded from storage. Loading steps up to it reuse the saved data
+    /// instead of generating, even while the chunk is published below it.
+    loaded_status: OnceLock<ChunkStatus>,
     status_changed: Notify,
     generation_task: SyncMutex<GenerationTaskState>,
     generation_task_target: AtomicU8,
@@ -323,6 +326,7 @@ impl ChunkHolder {
         Self {
             data: OnceLock::new(),
             published_status: AtomicU8::new(UNPUBLISHED_STATUS),
+            loaded_status: OnceLock::new(),
             status_changed: Notify::new(),
             generation_task: SyncMutex::new(GenerationTaskState::default()),
             generation_task_target: AtomicU8::new(STATUS_NONE),
@@ -776,6 +780,14 @@ impl ChunkHolder {
         decoded_published_status(self.published_status.load(Ordering::Acquire))
     }
 
+    /// Vanilla `getPersistedStatus`: the highest status the chunk's data has reached, which for a
+    /// loaded chunk includes its saved status while loading steps below it are still running.
+    #[must_use]
+    pub fn persisted_status(&self) -> Option<ChunkStatus> {
+        self.published_status()
+            .max(self.loaded_status.get().copied())
+    }
+
     /// Returns whether vanilla timed tickets may age for this chunk.
     #[must_use]
     pub fn is_ready_for_saving(&self) -> bool {
@@ -1159,7 +1171,18 @@ impl ChunkHolder {
             return Err(ChunkStepError::Unavailable);
         }
 
-        holder.store_and_publish_chunk_status(loaded.chunk, loaded_status);
+        // Vanilla runs every loading step up to the saved status. Steel publishes a loaded chunk
+        // at its saved status, except one whose light is not correct: it is published before
+        // `InitializeLight` so the loading `Light` step relights it.
+        let relight = (ChunkStatus::Light..ChunkStatus::Full).contains(&loaded_status)
+            && !loaded.chunk.light.read().correct;
+        let published_status = if relight {
+            ChunkStatus::Features
+        } else {
+            loaded_status
+        };
+        let _ = holder.loaded_status.set(loaded_status);
+        holder.store_and_publish_chunk_status(loaded.chunk, published_status);
         let world = context.world();
         world.on_entity_chunk_loaded(holder.pos);
         world.update_entity_chunk_visibility(holder.pos, holder.entity_visibility());

@@ -386,6 +386,9 @@ pub struct ChunkLightData {
     pub block: ChunkLightLayerStorage,
     /// Sky light sections and section emptiness metadata.
     pub sky: ChunkLightLayerStorage,
+    /// Vanilla `isLightCorrect`: whether the light stage finished for this chunk. Loading a chunk
+    /// without it re-propagates light from its sources.
+    pub correct: bool,
 }
 
 impl ChunkLightData {
@@ -399,6 +402,7 @@ impl ChunkLightData {
                 range.chunk_section_count(),
             ),
             sky: ChunkLightLayerStorage::new(LightLayer::Sky, range, range.chunk_section_count()),
+            correct: false,
         })
     }
 

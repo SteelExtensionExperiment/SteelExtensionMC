@@ -38,7 +38,7 @@ impl Compiler {
         let body = self.modifier_body(modifier);
         let definition = if self.resumable {
             quote! {
-                fn #name<'a>(ctx: &'a mut LootContext<'_>, item: &'a mut ItemStack) -> LootFuture<'a> {
+                pub(super) fn #name<'a>(ctx: &'a mut LootContext<'_>, item: &'a mut ItemStack) -> LootFuture<'a> {
                     Box::pin(async move {
                         let _ = (&ctx, &item);
                         #body

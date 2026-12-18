@@ -10,18 +10,21 @@ mod container;
 mod context;
 mod enchanting;
 mod entries;
+mod exploration_map;
 mod lifecycle;
 #[cfg(test)]
 mod location_tests;
 mod modifiers;
 #[cfg(test)]
 pub(crate) mod name_tests;
+mod numbers;
 mod operation;
 mod output;
 mod params;
 mod predicates;
 pub(crate) mod random_sequences;
 mod random_stream;
+pub mod spec;
 mod table;
 mod table_registry;
 mod visitation;
@@ -35,6 +38,7 @@ pub use container::GeneratedLoot;
 pub use context::*;
 pub use entries::LootCandidate;
 pub(crate) use lifecycle::LootLifecycle;
+pub use modifiers::NameTarget;
 pub use operation::{LootCompletion, PreparedLoot};
 pub use output::{
     LootAsyncModifier, LootAsyncOutput, LootFuture, LootModifier, LootOutput,
@@ -43,7 +47,7 @@ pub use output::{
 pub use params::{LootEntitySnapshot, LootParams};
 pub(crate) use random_stream::RandomStream;
 pub use table::{LootTable, LootTableRef};
-pub use table_registry::{LOOT_TABLES, LootTableRegistry};
+pub use table_registry::{LOOT_TABLES, LootTableRegistry, LootTables};
 pub use vanilla::vanilla_loot_tables;
 pub use world_random::{LootRandomRequest, OwnedLootRandom};
 
@@ -90,7 +94,6 @@ pub type OperationResult<T> = Result<T, OperationError>;
 #[expect(clippy::unnecessary_wraps, reason = "all compiled callables share a fallible signature")]
 #[expect(clippy::absolute_paths, reason = "generated references use qualified paths to avoid collisions")]
 #[expect(clippy::unreadable_literal, reason = "generated numeric tokens preserve extracted vanilla values")]
-#[expect(clippy::collapsible_if, reason = "generated modifier conditions stay separate from operation control flow")]
 #[expect(clippy::possible_missing_else, reason = "token serialization places independent conditionals on one line; both branches must run")]
 #[rustfmt::skip]
 #[path = "generated/tables.rs"]

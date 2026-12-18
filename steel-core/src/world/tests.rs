@@ -36,6 +36,85 @@ const SECOND_HALF: BlockLocalAabb = BlockLocalAabb::new(0.5, 0.0, 0.0, 1.0, 1.0,
 static SPLIT_BLOCK: &[BlockLocalAabb] = &[FIRST_HALF, SECOND_HALF];
 
 #[test]
+fn container_drop_clears_only_committed_slots_after_spawn_listeners_return() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use steel_utils::{Downcast, locks::IntoShared};
+
+    use crate::extension::{EventHandler, EventPriority, Extensions, events::EntitySpawnEvent};
+    use crate::inventory::container::{Container, SimpleContainer};
+    struct Listener {
+        source: Arc<SyncMutex<SimpleContainer>>,
+        calls: AtomicUsize,
+    }
+    impl EventHandler<EntitySpawnEvent> for Listener {
+        fn handle(&self, event: &mut EntitySpawnEvent, _: EventPriority) {
+            assert!(self.source.try_lock().is_some());
+            match self.calls.fetch_add(1, Ordering::Relaxed) {
+                1 => event.cancelled = true,
+                2 => self
+                    .source
+                    .lock()
+                    .set_item(1, ItemStack::new(&vanilla_items::DIAMOND)),
+                _ => {}
+            }
+        }
+    }
+
+    init_vanilla_registry();
+    let fixture = fresh_test_world("container_drop_ownership");
+    let world = &fixture.world;
+    let pos = BlockPos::new(8, 64, 8);
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+    let source = SimpleContainer::new(2).into_shared();
+    source
+        .lock()
+        .set_item(0, ItemStack::new(&vanilla_items::EMERALD));
+    source
+        .lock()
+        .set_item(1, ItemStack::new(&vanilla_items::IRON_INGOT));
+    let mut extensions = Extensions::default();
+    extensions.hooks.events.entity_spawn.subscribe(
+        EventPriority::Normal,
+        false,
+        Box::new(Listener {
+            source: Arc::clone(&source),
+            calls: AtomicUsize::new(0),
+        }),
+    );
+    assert!(world.extensions.set(Arc::new(extensions)).is_ok());
+    assert!(
+        world
+            .drop_container_contents(&source, pos.get_center())
+            .is_err()
+    );
+    assert!(source.lock().get_item(0).is_empty());
+    assert!(source.lock().get_item(1).is(&vanilla_items::IRON_INGOT));
+    assert!(
+        world
+            .drop_container_contents(&source, pos.get_center())
+            .is_err()
+    );
+    assert!(source.lock().get_item(1).is(&vanilla_items::DIAMOND));
+    world
+        .drop_container_contents(&source, pos.get_center())
+        .unwrap();
+    assert!(source.lock().is_empty());
+    let mut items: Vec<_> = world
+        .get_entities_in_aabb(&WorldAabb::new(7.0, 63.0, 7.0, 10.0, 67.0, 10.0))
+        .iter()
+        .filter_map(|entity| {
+            entity
+                .as_ref()
+                .downcast_ref::<ItemEntity>()
+                .map(|drop| drop.item().item().key.to_string())
+        })
+        .collect();
+    items.sort();
+    assert_eq!(items, ["minecraft:diamond", "minecraft:emerald"]);
+}
+
+#[test]
 fn respawn_world_handoff_requires_the_exact_old_player() {
     init_vanilla_registry();
     init_behaviors();

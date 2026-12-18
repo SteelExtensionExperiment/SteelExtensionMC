@@ -25,6 +25,9 @@ impl Living<'_> {
             attacker: source
                 .causing_entity()
                 .map(|entity| EntityInfo::of(entity.as_ref())),
+            direct_entity: source
+                .direct_entity()
+                .map(|entity| EntityInfo::of(entity.as_ref())),
             cause: source.damage_type.key.clone(),
             amount,
             cancelled: false,
@@ -441,6 +444,12 @@ impl Living<'_> {
     /// Applies knockback velocity in the direction (`xd`, `zd`), scaled by
     /// `power` and reduced by knockback resistance.
     pub fn knockback(&self, mut power: f64, mut xd: f64, mut zd: f64) {
+        if let Some(player) = self.as_player() {
+            let profile = player.combat_profile();
+            crate::combat::receive_knockback(self, &profile, power, xd, zd);
+            return;
+        }
+
         power *= 1.0 - self.knockback_resistance();
         if power <= 0.0 {
             return;
@@ -768,9 +777,14 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
         damage = f32::MAX;
     }
 
+    let max_no_damage_ticks = living
+        .as_player()
+        .map_or(crate::combat::DEFAULT_MAX_NO_DAMAGE_TICKS, |player| {
+            player.combat_profile().max_no_damage_ticks
+        });
     let Some((took_full_damage, effective_amount)) = living
         .living_base()
-        .apply_damage_cooldown(damage, source.bypasses_cooldown())
+        .apply_damage_cooldown_with_max(damage, source.bypasses_cooldown(), max_no_damage_ticks)
     else {
         return false;
     };

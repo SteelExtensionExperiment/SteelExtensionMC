@@ -19,7 +19,7 @@ impl CompileModifier for SetCount {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream {
         let Self { count, add, .. } = self;
         let count = compiler.int_provider(count);
-        quote! { let count = #count; item.set_count(if #add { item.count().wrapping_add(count) } else { count }); }
+        quote! { let count = #count; crate::loot::modifiers::set_count(item, count, #add); }
     }
 }
 
@@ -86,8 +86,6 @@ impl CompileModifier for SetOminousBottleAmplifier {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream {
         let Self { amplifier, .. } = self;
         let amplifier = compiler.int_provider(amplifier);
-        quote! { let amplifier = #amplifier;
-        item.set_ominous_bottle_amplifier(amplifier.clamp(steel_registry::data_components::OminousBottleAmplifier::MIN_AMPLIFIER,
-            steel_registry::data_components::OminousBottleAmplifier::MAX_AMPLIFIER)); }
+        quote! { let amplifier = #amplifier; crate::loot::modifiers::set_ominous_bottle_amplifier(item, amplifier); }
     }
 }

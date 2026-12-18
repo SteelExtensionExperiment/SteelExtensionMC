@@ -28,7 +28,7 @@ use steel_core::{
     player::Player,
     server::Server as CoreServer,
 };
-use steel_registry::item_stack::ItemStack;
+use steel_registry::{REGISTRY, item_stack::ItemStack};
 use steel_utils::locks::{IntoShared, Shared, SyncMutex};
 
 /// Extension click callback.
@@ -91,7 +91,10 @@ pub(crate) fn open_menu(
     if items.len() > rows * 9 {
         return Err(format!("{} items do not fit in {rows} rows", items.len()));
     }
-    let mut stacks = items.iter().map(to_stack).collect::<Result<Vec<_>, _>>()?;
+    let mut stacks = items
+        .iter()
+        .map(|item| to_stack(&REGISTRY, item))
+        .collect::<Result<Vec<_>, _>>()?;
     stacks.resize_with(rows * 9, ItemStack::empty);
     let container = SimpleContainer::from_items(stacks).into_shared();
     let player = super::players::find(server, id)?;
@@ -131,7 +134,7 @@ pub(crate) fn set_menu_item(
         .next()
         .map(|(_, menu)| Arc::clone(&menu.container))
         .ok_or("the player has no extension menu open")?;
-    let stack = to_stack(item)?;
+    let stack = to_stack(&REGISTRY, item)?;
     let mut container = container.lock();
     let index = menu_slot(slot, container.get_container_size())?;
     container.set_item(index, stack);
@@ -165,7 +168,12 @@ pub(crate) fn update_menu(
     let size = container.lock().get_container_size();
     let stacks = updates
         .iter()
-        .map(|update| Ok((menu_slot(update.slot, size)?, to_stack(&update.item)?)))
+        .map(|update| {
+            Ok((
+                menu_slot(update.slot, size)?,
+                to_stack(&REGISTRY, &update.item)?,
+            ))
+        })
         .collect::<Result<Vec<_>, String>>()?;
     let mut container = container.lock();
     for (index, stack) in stacks {

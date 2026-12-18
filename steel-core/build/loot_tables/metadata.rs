@@ -1,11 +1,15 @@
 //! Generates table identities and categorized access from the compiler's inputs.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 
-use super::{ident, identifier, model::LootTable};
+use super::{
+    entries::LootPoolEntry,
+    ident, identifier,
+    model::{Holder, LootTable},
+};
 
 struct LootTableData<'a> {
     key: &'a str,
@@ -39,6 +43,21 @@ pub(super) fn build(inputs: &[(String, LootTable)]) -> TokenStream {
         });
         tables.push(LootTableData { key, const_ident });
     }
+    let references = inputs.iter().filter_map(|(key, table)| {
+        let mut keys = BTreeSet::new();
+        collect_references(table, &mut keys);
+        if keys.is_empty() {
+            return None;
+        }
+        let table = ident(key);
+        let keys = keys.iter().map(|key| ident(key));
+        Some(quote! { (&#table, &[#(&#keys),*]) })
+    });
+    stream.extend(quote! {
+        /// Tables each generated table runs through `loot_table` entries, for
+        /// cycle checks of registered tables.
+        pub(crate) static TABLE_REFERENCES: &[(LootTableRef, &[LootTableRef])] = &[#(#references),*];
+    });
     let identities = tables.iter().map(|table| &table.const_ident);
     stream.extend(quote! {
         const TABLES: &[LootTableRef] = &[#(&#identities),*];
@@ -121,4 +140,45 @@ fn accessors(tables: &[LootTableData<'_>]) -> TokenStream {
         pub static LOOT_TABLES: LootTables = LootTables::new();
     });
     stream
+}
+
+fn collect_references(table: &LootTable, keys: &mut BTreeSet<String>) {
+    for pool in &table.pools {
+        for entry in &pool.entries {
+            collect_entry_references(entry, keys);
+        }
+    }
+}
+
+fn collect_entry_references(entry: &LootPoolEntry, keys: &mut BTreeSet<String>) {
+    match entry {
+        LootPoolEntry::LootTable(entry) => match &entry.value {
+            Holder::Reference(key) => {
+                keys.insert(key.clone());
+            }
+            Holder::Inline(table) => collect_references(table, keys),
+        },
+        LootPoolEntry::Alternatives(entry) => {
+            entry
+                .children
+                .iter()
+                .for_each(|child| collect_entry_references(child, keys));
+        }
+        LootPoolEntry::Group(entry) => {
+            entry
+                .children
+                .iter()
+                .for_each(|child| collect_entry_references(child, keys));
+        }
+        LootPoolEntry::Sequence(entry) => {
+            entry
+                .children
+                .iter()
+                .for_each(|child| collect_entry_references(child, keys));
+        }
+        LootPoolEntry::Item(_)
+        | LootPoolEntry::Dynamic(_)
+        | LootPoolEntry::Tag(_)
+        | LootPoolEntry::Empty(_) => {}
+    }
 }

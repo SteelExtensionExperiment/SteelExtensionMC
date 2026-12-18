@@ -146,3 +146,6 @@ pub fn get_power_for_time(time_held: i32) -> f32 {
     power = (power * power + power * 2.0) / 3.0;
     power.min(MAX_POWER)
 }
+
+#[cfg(test)]
+mod tests;

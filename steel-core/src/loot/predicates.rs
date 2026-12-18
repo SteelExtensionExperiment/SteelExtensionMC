@@ -2,9 +2,9 @@ use steel_registry::{
     REGISTRY, RegistryExt, TaggedRegistryExt, biome::BiomeRef, equipment::EquipmentSlot,
     item_stack::ItemStack,
 };
-use steel_utils::{BlockPos, ChunkPos, Identifier};
+use steel_utils::{BlockPos, ChunkPos, Identifier, random::Random};
 
-use super::{DamageSourceInfo, EntityRef};
+use super::{DamageSourceInfo, EntityRef, LootContext, OperationResult};
 use crate::{entity::Entity, world::World};
 
 pub(super) fn location_biome(world: &World, pos: BlockPos) -> Option<BiomeRef> {
@@ -61,4 +61,35 @@ pub(super) fn equipment_matches(
     let mut matches = false;
     living.with_equipment_slot(slot, &mut |item| matches = predicate(item));
     matches
+}
+
+/// Vanilla `LootItemRandomChanceCondition`.
+pub(super) fn random_chance(random: &mut (dyn Random + Send), chance: f32) -> bool {
+    random.next_f32() < chance
+}
+
+/// Vanilla `LocationCheck` with Steel's supported biome predicate. Without a
+/// biome matcher only the origin's presence is checked, as vanilla does for an
+/// absent or empty predicate.
+pub(super) fn location_check(
+    ctx: &LootContext<'_>,
+    offset: [i32; 3],
+    biome_matches: Option<&dyn Fn(BiomeRef) -> bool>,
+) -> OperationResult<bool> {
+    let Some(origin) = ctx.origin else {
+        return Ok(false);
+    };
+    let Some(matches) = biome_matches else {
+        return Ok(true);
+    };
+    let Some(world) = ctx.world else {
+        return ctx.unsupported("minecraft:location_check requires a world");
+    };
+    let [x, y, z] = offset;
+    let pos = BlockPos::containing(
+        origin.x + f64::from(x),
+        origin.y + f64::from(y),
+        origin.z + f64::from(z),
+    );
+    Ok(location_biome(world, pos).is_some_and(matches))
 }

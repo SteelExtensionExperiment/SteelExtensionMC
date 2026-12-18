@@ -18,8 +18,10 @@ pub mod fill;
 pub mod fluid_behavior;
 pub mod hooks;
 pub mod hud;
+pub mod inventory_snapshot;
 pub mod items;
 pub mod log;
+pub mod loot;
 pub mod menus;
 pub mod players;
 pub mod projectiles;
@@ -31,19 +33,21 @@ pub mod text;
 pub mod world_effects;
 pub mod worlds;
 pub use runtime::{
-    BotInput, Difficulty, GameMode, Operation, OperationState, OperationStatus, PlayerControls,
-    PlayerId, PlayerInfo, Position, WorldSettings,
+    Billboard, BotInput, CloneSettings, CloneStorage, CloneTarget, Difficulty, GameMode,
+    HologramId, Operation, OperationState, OperationStatus, PlayerControls, PlayerId, PlayerInfo,
+    Position, TemplateState, TemplateStatus, WorldSettings,
     api::{Command, Commands, Server},
 };
 #[cfg(feature = "host")]
 pub mod host;
 
-pub use bindings::api::*;
-pub use entry::{ExtensionDescriptor, ExtensionInit, ExtensionPreInit, IntoApiResult};
 pub use stabby;
 #[cfg(not(feature = "host"))]
 use stabby::host::{self as host_abi, BindError, Bootstrap};
 use stabby::{result::Result as StableResult, string::String as StableString};
+
+pub use bindings::api::*;
+pub use entry::{ExtensionDescriptor, ExtensionInit, ExtensionPreInit, IntoApiResult};
 
 /// Version of this API crate, recorded in every extension descriptor.
 pub const API_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -82,6 +86,7 @@ pub fn bind(bootstrap: Bootstrap) -> Result<(), BindError> {
         .chain(command::api::imports())
         .chain(services::api::imports())
         .chain(items::api::imports())
+        .chain(inventory_snapshot::api::imports())
         .chain(effects::api::imports())
         .chain(hud::api::imports())
         .chain(data::api::imports())
@@ -98,6 +103,7 @@ pub fn bind(bootstrap: Bootstrap) -> Result<(), BindError> {
         .chain(fluid_behavior::api::imports())
         .chain(entity_behavior::api::imports())
         .chain(content::api::imports())
+        .chain(loot::api::imports())
         .copied()
         .collect();
     host_abi::bind(bootstrap, &imports)

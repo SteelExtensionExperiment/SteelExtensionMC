@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use steel_protocol::packets::game::ClickType;
 use text_components::TextComponent;
+
+use steel_protocol::packets::game::ClickType;
 
 use super::Event;
 use crate::player::Player;
@@ -32,6 +33,10 @@ pub struct InventoryClickEvent {
     pub container_id: i32,
     /// Clicked slot; -999 outside the window.
     pub slot: i16,
+    /// Physical player inventory index, when the clicked slot belongs to that player's inventory.
+    pub player_slot: Option<usize>,
+    /// Cursor stack immediately before this click.
+    pub carried: steel_registry::item_stack::ItemStack,
     /// Mouse button or hotbar key.
     pub button: i8,
     /// Click kind.

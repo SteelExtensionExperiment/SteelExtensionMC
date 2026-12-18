@@ -8,7 +8,10 @@ use steel_utils::{BlockPos, WorldAabb};
 
 use crate::level_data::WorldBorderData;
 
-pub(crate) const MAX_SIZE: f64 = 5.999_997E7_f32 as f64;
+/// Smallest size vanilla's `/worldborder set` accepts, in blocks.
+pub const MIN_SIZE: f64 = 1.0;
+/// Largest world border size, in blocks.
+pub const MAX_SIZE: f64 = 5.999_997E7_f32 as f64;
 pub(crate) const MAX_CENTER_COORDINATE: f64 = 2.999_998_4E7;
 const DEFAULT_ABSOLUTE_MAX_SIZE: i32 = 29_999_984;
 
@@ -522,6 +525,12 @@ impl World {
         Ok(())
     }
 
+    /// Current border size (side length in blocks), mid-lerp included.
+    #[must_use]
+    pub fn world_border_size(&self) -> f64 {
+        self.world_border_snapshot().old_size
+    }
+
     /// Sets a static world border size and broadcasts the vanilla size update packet.
     pub fn set_world_border_size(&self, size: f64) -> Result<(), WorldBorderError> {
         let (snapshot, data) = {
@@ -613,6 +622,18 @@ impl World {
             border.to_data()
         };
         self.store_world_border_data_if_changed(data);
+    }
+
+    /// Replaces the whole border before any player joins, so no update packet is sent.
+    pub(crate) fn replace_world_border(
+        &self,
+        data: WorldBorderData,
+    ) -> Result<(), WorldBorderError> {
+        let border = WorldBorder::new(data)?;
+        let data = border.to_data();
+        *self.world_border.lock() = border;
+        self.store_world_border_data_if_changed(data);
+        Ok(())
     }
 
     pub(super) fn sync_world_border_to_level_data(&self) {

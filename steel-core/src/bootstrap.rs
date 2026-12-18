@@ -8,6 +8,7 @@ use steel_registry::init_vanilla_registry;
 use crate::behavior::init_behaviors;
 use crate::block_entity::init_block_entities;
 use crate::entity::init_entities;
+use crate::loot::LOOT_TABLES;
 
 fn fill_behavior_registries() {
     init_behaviors();
@@ -26,6 +27,8 @@ pub fn init_globals() {
         let start = Instant::now();
         init_vanilla_registry();
         log::info!("Vanilla registry loaded in {:?}", start.elapsed());
+        // Content hooks above queue extension loot tables; build and freeze them now.
+        LOOT_TABLES.init();
         fill_behavior_registries();
     });
 }

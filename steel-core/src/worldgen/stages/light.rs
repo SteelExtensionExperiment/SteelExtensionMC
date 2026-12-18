@@ -4,6 +4,7 @@ use steel_utils::SectionPos;
 
 use super::leaf_distance::resolve_generated_leaf_distances;
 use crate::chunk::{
+    Chunk,
     chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
     chunk_pyramid::ChunkStep,
@@ -41,6 +42,7 @@ pub(crate) fn generate(
         holder.as_ref(),
         context.world().dimension_type.has_skylight,
     );
+    mark_light_correct(holder.as_ref());
     publish_light_updates(&context, LightLayer::Sky, sky_updates);
     publish_light_updates(&context, LightLayer::Block, block_updates);
 }
@@ -51,11 +53,17 @@ pub(crate) fn load(
     cache: &Arc<ChunkHolderCache>,
     holder: Arc<ChunkHolder>,
 ) {
-    let (sky_updates, block_updates) = run_loaded_light_stage(
-        cache,
-        holder.as_ref(),
-        context.world().dimension_type.has_skylight,
-    );
+    let has_skylight = context.world().dimension_type.has_skylight;
+    // Vanilla `ChunkStatusTasks.light`: a chunk saved before its light was correct, such as an
+    // upgraded vanilla chunk, propagates from its light sources instead of trusting stored light.
+    let (sky_updates, block_updates) = if light_correct(holder.as_ref()) {
+        run_loaded_light_stage(cache, holder.as_ref(), has_skylight)
+    } else {
+        let workset = light_stage_workset(cache, holder.as_ref());
+        let updates = propagate_light_sources(&workset, has_skylight);
+        mark_light_correct(holder.as_ref());
+        updates
+    };
     publish_light_updates(&context, LightLayer::Sky, sky_updates);
     publish_light_updates(&context, LightLayer::Block, block_updates);
 }
@@ -65,6 +73,29 @@ fn run_light_stage(
     holder: &ChunkHolder,
     has_skylight: bool,
 ) -> (Vec<SectionPos>, Vec<SectionPos>) {
+    let workset = light_stage_workset(cache, holder);
+    resolve_generated_leaf_distances(&workset, holder);
+    propagate_light_sources(&workset, has_skylight)
+}
+
+fn light_stage_chunk(holder: &ChunkHolder) -> &Chunk {
+    let Some(chunk) = holder.try_chunk(ChunkStatus::InitializeLight) else {
+        panic!("Chunk not found at status InitializeLight");
+    };
+    chunk
+}
+
+fn light_correct(holder: &ChunkHolder) -> bool {
+    light_stage_chunk(holder).light.read().correct
+}
+
+fn mark_light_correct(holder: &ChunkHolder) {
+    light_stage_chunk(holder).light.write().correct = true;
+}
+
+/// The light workset around a chunk at `InitializeLight`, with neighbors marked by whether
+/// their light is initialized and propagated.
+fn light_stage_workset(cache: &ChunkHolderCache, holder: &ChunkHolder) -> LightWorkset {
     let center = holder.get_pos();
     assert!(
         holder.try_chunk(ChunkStatus::InitializeLight).is_some(),
@@ -97,18 +128,23 @@ fn run_light_stage(
     ) else {
         panic!("required light-stage chunk is missing");
     };
+    workset
+}
 
-    resolve_generated_leaf_distances(&workset, holder);
-
+/// Propagates sky and block light from the workset center's light sources.
+fn propagate_light_sources(
+    workset: &LightWorkset,
+    has_skylight: bool,
+) -> (Vec<SectionPos>, Vec<SectionPos>) {
     let sky_updates = if has_skylight {
-        match propagate_sky_light_chunk(&workset, SkyLightChunkEdgeChecks::Required) {
+        match propagate_sky_light_chunk(workset, SkyLightChunkEdgeChecks::Required) {
             Ok(result) => result.updated_sections,
             Err(error) => panic!("sky light chunk propagation failed: {error:?}"),
         }
     } else {
         Vec::new()
     };
-    let block_result = propagate_block_light_chunk(&workset, BlockLightChunkEdgeChecks::Required)
+    let block_result = propagate_block_light_chunk(workset, BlockLightChunkEdgeChecks::Required)
         .expect("block light chunk propagation failed");
 
     (sky_updates, block_result.updated_sections)

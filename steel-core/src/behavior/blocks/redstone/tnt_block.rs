@@ -70,9 +70,6 @@ impl TntBlock {
         owner: Option<&dyn Entity>,
         can_break_in_adventure: impl FnOnce() -> bool,
     ) -> bool {
-        if !world.get_game_rule(&TNT_EXPLODES) {
-            return false;
-        }
         if owner
             .and_then(|owner| owner.as_player())
             .is_some_and(|player| player.game_mode() == GameType::Adventure)
@@ -81,12 +78,35 @@ impl TntBlock {
             return false;
         }
 
-        let entity = Self::primed_entity(world, pos, owner);
-        let position = entity.position();
-        if let Err(error) = world.try_add_entity(entity) {
-            log::debug!("failed to add primed TNT: {error}");
-            return false;
+        Self::spawn_primed(world, pos, owner, PrimedTntEntity::DEFAULT_FUSE_TIME)
+            .inspect_err(|error| log::debug!("failed to prime TNT: {error}"))
+            .is_ok()
+    }
+
+    /// Spawns primed TNT and publishes its native sound and game event.
+    ///
+    /// # Errors
+    /// Returns an error for a disabled TNT rule, invalid fuse, or failed entity insertion.
+    pub fn spawn_primed(
+        world: &Arc<World>,
+        pos: BlockPos,
+        owner: Option<&dyn Entity>,
+        fuse_ticks: i32,
+    ) -> Result<i32, String> {
+        if !world.get_game_rule(&TNT_EXPLODES) {
+            return Err("TNT explosions are disabled".into());
         }
+        // Entity persistence stores the remaining fuse as a signed short.
+        if !(1..=i32::from(i16::MAX)).contains(&fuse_ticks) {
+            return Err(format!("TNT fuse must be in 1..={} ticks", i16::MAX));
+        }
+        let entity = Self::primed_entity(world, pos, owner);
+        let id = entity.id();
+        entity.set_fuse(fuse_ticks);
+        let position = entity.position();
+        world
+            .try_add_entity(entity)
+            .map_err(|error| format!("{error:?}"))?;
         world.play_sound_at(
             &sound_events::ENTITY_TNT_PRIMED,
             SoundSource::Blocks,
@@ -100,7 +120,7 @@ impl TntBlock {
             pos,
             &GameEventContext::new(owner, None),
         );
-        true
+        Ok(id)
     }
 
     fn send_disabled_message(player: &Player) {

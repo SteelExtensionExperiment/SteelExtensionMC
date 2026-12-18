@@ -1,35 +1,31 @@
 //! Core event handlers that call native extension callbacks.
-use super::HookRegistration;
-use crate::{
-    BlockPos, PlayerId, Position,
-    events::{
-        EntityInfo, EventPriority, Face, Hand, InteractAction, Location,
-        api::{
-            BlockBreakEvent, BlockPlaceEvent, ChatEvent, CommandEvent, DamageEvent, DeathEvent,
-            InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent, TeleportEvent,
-        },
-    },
-};
+use std::sync::Arc;
+
 use glam::DVec3;
 use stabby::{option::Option as StableOption, string::String as ApiString};
-use std::sync::Arc;
-use steel_core::{
-    entity::Entity,
-    extension::{
-        EventHandler, EventPriority as CorePriority,
-        events::{
-            BlockBreakEvent as CoreBreak, BlockPlaceEvent as CorePlace, EntityDamageEvent,
-            EntityInfo as CoreEntityInfo, InteractAction as CoreAction, PlayerChatEvent,
-            PlayerCommandEvent, PlayerDeathEvent, PlayerInteractEvent, PlayerJoinEvent,
-            PlayerMoveEvent, PlayerPreLoginEvent, PlayerQuitEvent, PlayerTeleportEvent,
-        },
-    },
-    player::Player,
-    server::Server as CoreServer,
-    world::World,
-};
-use steel_utils::{Direction, Identifier, types::InteractionHand};
 use text_components::{NbtValue, TextComponent};
+
+use steel_core::entity::Entity;
+use steel_core::extension::events::{
+    BlockBreakEvent as CoreBreak, BlockPlaceEvent as CorePlace,
+    BucketEmptyEvent as CoreBucketEmpty, EntityDamageEvent, EntityInfo as CoreEntityInfo,
+    InteractAction as CoreAction, PlayerChatEvent, PlayerCommandEvent, PlayerDeathEvent,
+    PlayerInteractEvent, PlayerJoinEvent, PlayerMoveEvent, PlayerPreLoginEvent, PlayerQuitEvent,
+    PlayerTeleportEvent,
+};
+use steel_core::extension::{EventHandler, EventPriority as CorePriority};
+use steel_core::player::Player;
+use steel_core::server::Server as CoreServer;
+use steel_core::world::World;
+use steel_utils::{Direction, Identifier, types::InteractionHand};
+
+use super::HookRegistration;
+use crate::events::api::{
+    BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, ChatEvent, CommandEvent, DamageEvent,
+    DeathEvent, InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent, TeleportEvent,
+};
+use crate::events::{EntityInfo, EventPriority, Face, Hand, InteractAction, Location};
+use crate::{BlockPos, PlayerId, Position};
 
 /// Mutable access to a player event, with the server that owns the player.
 pub(crate) struct Access<'a, E> {
@@ -89,6 +85,7 @@ pub(crate) type QuitAccess<'a> = Access<'a, PlayerQuitEvent>;
 pub(crate) type ChatAccess<'a> = Access<'a, PlayerChatEvent>;
 pub(crate) type CommandAccess<'a> = Access<'a, PlayerCommandEvent>;
 pub(crate) type BreakAccess<'a> = Access<'a, CoreBreak>;
+pub(crate) type BucketEmptyAccess<'a> = Access<'a, CoreBucketEmpty>;
 pub(crate) type PlaceAccess<'a> = Access<'a, CorePlace>;
 pub(crate) type InteractAccess<'a> = Access<'a, PlayerInteractEvent>;
 pub(crate) struct DamageAccess<'a> {
@@ -253,6 +250,12 @@ player_handler!(QuitHandler, quit, PlayerQuitEvent, QuitEvent);
 player_handler!(ChatHandler, chat, PlayerChatEvent, ChatEvent);
 player_handler!(CommandHandler, command, PlayerCommandEvent, CommandEvent);
 player_handler!(BreakHandler, block_break, CoreBreak, BlockBreakEvent);
+player_handler!(
+    BucketEmptyHandler,
+    bucket_empty,
+    CoreBucketEmpty,
+    BucketEmptyEvent
+);
 player_handler!(PlaceHandler, block_place, CorePlace, BlockPlaceEvent);
 player_handler!(
     InteractHandler,
@@ -539,15 +542,16 @@ pub(crate) fn redirect_teleport(
 }
 
 // Iteration-2 events; the extension bindings call these generated functions directly.
+use steel_core::extension::events as core;
+
 use crate::events::more::api::{
     ChunkLoadEvent, ChunkUnloadEvent, DropItemEvent, EntityDeathEvent, EntitySpawnEvent,
-    ExpChangeEvent, ExplosionEvent, FoodLevelChangeEvent, GameModeChangeEvent, InteractEntityEvent,
-    InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent, ItemHeldEvent, PickupItemEvent,
-    PistonEvent, PluginMessageEvent, RespawnEvent, ServerCommandEvent, ServerListPingEvent,
-    SignChangeEvent, SwapHandsEvent, ToggleEvent, WeatherChangeEvent, WorldChangeEvent,
-    WorldLoadEvent, WorldUnloadEvent,
+    ExpChangeEvent, ExplosionEvent, FinishUseEvent, FoodLevelChangeEvent, GameModeChangeEvent,
+    InteractEntityEvent, InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent,
+    ItemHeldEvent, PickupItemEvent, PistonEvent, PluginMessageEvent, RespawnEvent,
+    ServerCommandEvent, ServerListPingEvent, SignChangeEvent, SwapHandsEvent, ToggleEvent,
+    WeatherChangeEvent, WorldChangeEvent, WorldLoadEvent, WorldUnloadEvent,
 };
-use steel_core::extension::events as core;
 
 player_handler!(
     RespawnHandler,
@@ -579,6 +583,12 @@ player_handler!(
     swap_hands,
     core::PlayerSwapHandsEvent,
     SwapHandsEvent
+);
+player_handler!(
+    FinishUseHandler,
+    finish_use,
+    core::PlayerFinishUseEvent,
+    FinishUseEvent
 );
 player_handler!(
     DropItemHandler,
@@ -708,6 +718,7 @@ pub(crate) type GameModeAccess<'a> = Access<'a, core::PlayerGameModeChangeEvent>
 pub(crate) type ItemHeldAccess<'a> = Access<'a, core::PlayerItemHeldEvent>;
 pub(crate) type ToggleAccess<'a> = Access<'a, core::PlayerToggleEvent>;
 pub(crate) type SwapHandsAccess<'a> = Access<'a, core::PlayerSwapHandsEvent>;
+pub(crate) type FinishUseAccess<'a> = Access<'a, core::PlayerFinishUseEvent>;
 pub(crate) type DropItemAccess<'a> = Access<'a, core::PlayerDropItemEvent>;
 pub(crate) type PickupItemAccess<'a> = Access<'a, core::PlayerPickupItemEvent>;
 pub(crate) type InteractEntityAccess<'a> = Access<'a, core::PlayerInteractEntityEvent>;

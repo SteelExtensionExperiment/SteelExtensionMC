@@ -41,7 +41,7 @@ profile.json.gz
 profile.json.syms.json
 *.gz
 *.class
-
+*.zip
 # ICE crash reports
 rustc-ice-*
 

@@ -659,3 +659,23 @@ fn poison_and_regeneration_tick_schedules_match_vanilla_interval_formulas() {
     let speed = MobEffectInstance::with_duration(vanilla_mob_effects::SPEED, 100, 0);
     assert!(!speed.should_apply_effect_tick_this_tick(0));
 }
+
+#[test]
+fn another_arrow_hit_preserves_the_pending_removal_time() {
+    init_vanilla_registry();
+    let base = LivingEntityBase::without_synced_data(&vanilla_entities::PLAYER);
+
+    for _ in 0..100 {
+        assert_eq!(base.tick_stuck_arrow_count(1), None);
+    }
+    for _ in 100..579 {
+        assert_eq!(base.tick_stuck_arrow_count(2), None);
+    }
+    assert_eq!(base.tick_stuck_arrow_count(2), Some(1));
+
+    for _ in 0..579 {
+        assert_eq!(base.tick_stuck_arrow_count(1), None);
+    }
+    assert_eq!(base.tick_stuck_arrow_count(1), Some(0));
+    assert_eq!(base.tick_stuck_arrow_count(30), Some(29));
+}

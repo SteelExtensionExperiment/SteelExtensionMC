@@ -128,9 +128,18 @@ impl World {
         self: &Arc<Self>,
         entity: SharedEntity,
     ) -> Result<(), AddEntityError> {
+        self.register_loaded_entity_with(entity, || {})
+    }
+
+    fn register_loaded_entity_with(
+        self: &Arc<Self>,
+        entity: SharedEntity,
+        commit: impl FnOnce(),
+    ) -> Result<(), AddEntityError> {
         let lifecycle = self
             .entity_manager
             .add_live_entity(Arc::clone(&entity), EntityOwnership::ManagerOwned)?;
+        commit();
         self.attach_managed_entity_callback(&entity);
         self.apply_entity_lifecycle_changes(lifecycle);
         Ok(())
@@ -256,6 +265,13 @@ impl World {
 
     /// Adds a runtime entity to the world.
     pub fn try_add_entity(self: &Arc<Self>, entity: SharedEntity) -> Result<(), AddEntityError> {
+        let chunk_pos = self.check_new_entity(entity.as_ref())?;
+        self.register_loaded_entity(entity)?;
+        self.mark_chunk_dirty(chunk_pos);
+        Ok(())
+    }
+
+    fn check_new_entity(&self, entity: &dyn Entity) -> Result<ChunkPos, AddEntityError> {
         let chunk_pos = ChunkPos::from_entity_pos(entity.position());
         if !self.has_full_chunk(chunk_pos) {
             return Err(AddEntityError::ChunkNotLoaded {
@@ -268,7 +284,7 @@ impl World {
             && crate::extension::Events::fire_if(&events.entity_spawn, || {
                 crate::extension::events::EntitySpawnEvent {
                     world: self.key.clone(),
-                    entity: crate::extension::events::EntityInfo::of(entity.as_ref()),
+                    entity: crate::extension::events::EntityInfo::of(entity),
                     cancelled: false,
                 }
             })
@@ -278,9 +294,7 @@ impl World {
                 entity_id: entity.id(),
             });
         }
-        self.register_loaded_entity(entity)?;
-        self.mark_chunk_dirty(chunk_pos);
-        Ok(())
+        Ok(chunk_pos)
     }
 
     /// Adds a runtime entity, deferring it when its chunk is not loaded yet.
@@ -379,6 +393,7 @@ impl World {
             ticking_started: result.ticking_started,
             ticking_stopped: Vec::new(),
         });
+        self.spawn_chunk_holograms(pos);
     }
 
     pub(crate) fn update_entity_chunk_visibility(
@@ -414,6 +429,17 @@ impl World {
             });
         }
         self.entity_manager.finalize_chunk_unload(pos);
+        self.forget_chunk_hologram_entities(pos);
+    }
+
+    /// Attempts an ordinary item drop, retaining the native diagnostic when a spawn is
+    /// rejected. Empty stacks produce no entity.
+    pub fn try_spawn_item(
+        self: &Arc<Self>,
+        pos: DVec3,
+        item: ItemStack,
+    ) -> Result<Option<Arc<ItemEntity>>, AddEntityError> {
+        self.try_spawn_item_with_velocity(pos, item, ItemEntity::default_spawn_velocity())
     }
 
     /// Spawns an item entity at the given position.
@@ -434,26 +460,78 @@ impl World {
         item: ItemStack,
         velocity: DVec3,
     ) -> Option<Arc<ItemEntity>> {
-        use crate::entity::next_entity_id;
+        self.try_spawn_item_with_velocity(pos, item, velocity)
+            .inspect_err(|error| log::warn!("Failed to spawn item entity: {error}"))
+            .ok()
+            .flatten()
+    }
 
+    /// Attempts an item drop and preserves native insertion diagnostics. An empty stack
+    /// produces no entity.
+    fn try_spawn_item_with_velocity(
+        self: &Arc<Self>,
+        pos: DVec3,
+        item: ItemStack,
+        velocity: DVec3,
+    ) -> Result<Option<Arc<ItemEntity>>, AddEntityError> {
         if item.is_empty() {
-            return None;
+            return Ok(None);
         }
+        let entity = self.new_item_entity(pos, item, velocity);
+        self.try_add_entity(Arc::<ItemEntity>::clone(&entity))?;
+        Ok(Some(entity))
+    }
 
-        let entity_id = next_entity_id();
-        let entity = ItemEntity::with_item_and_velocity(
+    fn new_item_entity(
+        self: &Arc<Self>,
+        pos: DVec3,
+        item: ItemStack,
+        velocity: DVec3,
+    ) -> Arc<ItemEntity> {
+        ItemEntity::with_item_and_velocity(
             &vanilla_entities::ITEM,
-            entity_id,
+            crate::entity::next_entity_id(),
             pos,
             item,
             velocity,
             Arc::downgrade(self),
-        );
-        if let Err(error) = self.try_add_entity(Arc::<ItemEntity>::clone(&entity)) {
-            log::warn!("Failed to spawn item entity: {error}");
-            return None;
+        )
+    }
+
+    /// Drops each occupied container slot once. A failed or vetoed item insertion leaves
+    /// that slot intact. Spawn listeners may edit the same container or call back into
+    /// this operation before the slot is committed.
+    pub fn drop_container_contents<C: crate::inventory::container::Container>(
+        self: &Arc<Self>,
+        container: &SyncMutex<C>,
+        pos: DVec3,
+    ) -> Result<(), String> {
+        if !pos.is_finite() {
+            return Err("item position must be finite".to_owned());
         }
-        Some(entity)
+        let slots = container.lock().get_container_size();
+        for slot in 0..slots {
+            let item = container.lock().get_item(slot).clone();
+            if item.is_empty() {
+                continue;
+            }
+            let entity =
+                self.new_item_entity(pos, item.clone(), ItemEntity::default_spawn_velocity());
+            let chunk = self
+                .check_new_entity(entity.as_ref())
+                .map_err(|e| e.to_string())?;
+            let mut source = container.lock();
+            if !ItemStack::matches(&item, source.get_item(slot)) {
+                return Err(format!("container slot {slot} changed during item spawn"));
+            }
+            self.register_loaded_entity_with(entity, move || {
+                source.remove_item_no_update(slot);
+                source.set_changed();
+            })
+            .map_err(|e| e.to_string())?;
+            self.mark_chunk_dirty(chunk);
+        }
+        Ok(())
     }
 
     /// Drops an item at a block position with random offset and velocity.

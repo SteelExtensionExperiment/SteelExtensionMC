@@ -1,21 +1,117 @@
-use std::sync::LazyLock;
+use std::{ops::Deref, sync::LazyLock};
 
 use rustc_hash::FxHashMap;
 
 use steel_registry::RegistryExt;
-use steel_utils::Identifier;
+use steel_utils::{Identifier, locks::SyncMutex};
 
-use super::{LootTable, LootTableRef, vanilla_loot_tables};
+use super::{
+    LootTable, LootTableBehaviorRegistry, LootTableRef,
+    spec::{LootRegistrationBatch, RegisteredPools, validate_batches},
+    vanilla_loot_tables,
+};
 
-/// Registered vanilla loot-table identities, independent of their execution context.
-// TODO: Allow loot table customization before freezing, through the same
-// initialization flow as the other registries.
-pub static LOOT_TABLES: LazyLock<LootTableRegistry> = LazyLock::new(|| {
-    let mut registry = LootTableRegistry::new();
-    vanilla_loot_tables::register_loot_tables(&mut registry);
-    registry.freeze();
-    registry
-});
+type ReportFn = Box<dyn FnOnce(Result<(), String>) + Send>;
+
+/// Registrations queued before the registry is built; `None` once built.
+static PENDING: SyncMutex<Option<Vec<(LootRegistrationBatch, ReportFn)>>> =
+    SyncMutex::new(Some(Vec::new()));
+
+/// Every loot table: vanilla tables, then registered tables and appended pools.
+/// Built and frozen on first use; bootstrap forces it after content registration.
+pub static LOOT_TABLES: LootTables = LootTables(LazyLock::new(LootTables::build));
+
+/// Frozen loot-table identities with their implementations.
+pub struct LootTables(LazyLock<LootState>);
+
+struct LootState {
+    tables: LootTableRegistry,
+    behaviors: LootTableBehaviorRegistry,
+}
+
+impl Deref for LootTables {
+    type Target = LootTableRegistry;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0.tables
+    }
+}
+
+impl LootTables {
+    /// Queues tables and appended pools. All registrations are validated
+    /// together when the registry is built, so one may name a table a later
+    /// one registers; `report` then receives this registration's result.
+    /// Invalid registrations add nothing.
+    pub fn register(
+        batch: LootRegistrationBatch,
+        report: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Result<(), String> {
+        let mut pending = PENDING.lock();
+        let Some(pending) = pending.as_mut() else {
+            return Err("loot table registration has already finished".into());
+        };
+        pending.push((batch, Box::new(report)));
+        Ok(())
+    }
+
+    /// Implementations of every registered table.
+    pub(super) fn behaviors(&self) -> &LootTableBehaviorRegistry {
+        &self.0.behaviors
+    }
+
+    /// Builds and freezes the registry if that has not happened yet.
+    pub fn init(&self) {
+        LazyLock::force(&self.0);
+    }
+
+    fn build() -> LootState {
+        let mut tables = LootTableRegistry::new();
+        vanilla_loot_tables::register_loot_tables(&mut tables);
+        let mut behaviors = LootTableBehaviorRegistry::new();
+        let pending = PENDING.lock().take().unwrap_or_default();
+        let (batches, reports): (Vec<_>, Vec<_>) = pending.into_iter().unzip();
+        let results = validate_batches(&batches, &tables);
+        let mut outcomes = Vec::with_capacity(reports.len());
+        for ((batch, result), report) in batches.into_iter().zip(results).zip(reports) {
+            if result.is_ok() {
+                Self::add(&mut tables, &mut behaviors, batch);
+            }
+            outcomes.push((report, result));
+        }
+        behaviors.resolve_resumption();
+        tables.freeze();
+        for (report, result) in outcomes {
+            report(result);
+        }
+        LootState { tables, behaviors }
+    }
+
+    fn add(
+        tables: &mut LootTableRegistry,
+        behaviors: &mut LootTableBehaviorRegistry,
+        batch: LootRegistrationBatch,
+    ) {
+        for table in batch.tables {
+            // Identities are `'static` like vanilla's; registration runs once per process.
+            let identity: LootTableRef = Box::leak(Box::new(LootTable {
+                key: table.key,
+                param_set: table.param_set,
+                random_sequence: table.random_sequence,
+            }));
+            tables.register(identity);
+            behaviors.register_spec(
+                identity,
+                RegisteredPools {
+                    pools: table.pools,
+                    modifiers: table.modifiers,
+                },
+            );
+        }
+        for (key, pools) in batch.appended {
+            behaviors.append_pools(key, pools);
+        }
+    }
+}
 
 /// Registry for loot tables.
 pub struct LootTableRegistry {

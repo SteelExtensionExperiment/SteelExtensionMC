@@ -31,7 +31,7 @@ impl ChunkMap {
                     return;
                 };
 
-                let Some(status) = holder.published_status() else {
+                let Some(status) = holder.persisted_status() else {
                     let _ = sender.send(None);
                     return;
                 };
@@ -264,7 +264,7 @@ impl ChunkMap {
                     // runtime entity data.
                     continue;
                 };
-                let Some(status) = holder.published_status() else {
+                let Some(status) = holder.persisted_status() else {
                     continue;
                 };
                 let runtime_entities = world

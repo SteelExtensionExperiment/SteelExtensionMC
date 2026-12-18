@@ -116,26 +116,42 @@ impl Compiler {
         format_ident!("{prefix}_{id}")
     }
 
+    /// Compiles an inline table, including its table-level modifier.
     fn table(&mut self, table: &LootTable) -> Ident {
+        let modifier = self.modifier(table.modifier.as_ref());
+        self.table_pools(table, Some(&modifier))
+    }
+
+    /// Compiles a registered table's pools. Its table-level modifier is registered
+    /// separately so that pools appended at runtime pass through it as well.
+    fn registered_table(&mut self, table: &LootTable) -> (Ident, Option<Ident>) {
+        let modifier = table
+            .modifier
+            .as_ref()
+            .map(|modifier| self.modifier(Some(modifier)));
+        (self.table_pools(table, None), modifier)
+    }
+
+    fn table_pools(&mut self, table: &LootTable, modifier: Option<&Ident>) -> Ident {
         let pools = table
             .pools
             .iter()
             .map(|pool| self.pool(pool))
             .collect::<Vec<_>>();
-        let modifier = self.modifier(table.modifier.as_ref());
         let name = self.name("table");
         let calls = pools
             .iter()
             .map(|pool| self.call(quote! { #pool(ctx, output) }))
             .collect::<Vec<_>>();
-        let body = self.decorated_output(
-            &modifier,
-            quote! {
-                let _ = (&ctx, &output);
-                #(#calls?;)*
-                Ok(())
-            },
-        );
+        let body = quote! {
+            let _ = (&ctx, &output);
+            #(#calls?;)*
+            Ok(())
+        };
+        let body = match modifier {
+            Some(modifier) => self.decorated_output(modifier, body),
+            None => body,
+        };
         self.output_function(&name, body);
         name
     }
@@ -171,16 +187,26 @@ pub(crate) fn build() -> TokenStream {
         let identity = ident(key);
         catch_unwind(AssertUnwindSafe(|| {
             if requirements::requires_resumption(table, &inputs) {
-                let function = resumable.table(table);
+                let (function, modifier) = resumable.registered_table(table);
                 async_registrations.push(quote! {
                     registry.register_async(&vanilla_loot_tables::#identity, #function);
                 });
+                if let Some(modifier) = modifier {
+                    async_registrations.push(quote! {
+                        registry.register_async_table_modifier(&vanilla_loot_tables::#identity, #modifier);
+                    });
+                }
             } else {
-                let direct_fn = direct.table(table);
-                let async_fn = resumable.table(table);
+                let (direct_fn, direct_modifier) = direct.registered_table(table);
+                let (async_fn, async_modifier) = resumable.registered_table(table);
                 paired_registrations.push(quote! {
                     registry.register_pair(&vanilla_loot_tables::#identity, #direct_fn, super::resumable::#async_fn);
                 });
+                if let (Some(direct_modifier), Some(async_modifier)) = (direct_modifier, async_modifier) {
+                    paired_registrations.push(quote! {
+                        registry.register_table_modifier(&vanilla_loot_tables::#identity, #direct_modifier, super::resumable::#async_modifier);
+                    });
+                }
             }
         }))
         .unwrap_or_else(|error| {

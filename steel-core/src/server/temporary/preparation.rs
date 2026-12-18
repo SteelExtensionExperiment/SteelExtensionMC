@@ -1,18 +1,27 @@
 //! World preparation owns generation and preload leases until tick-stage publication.
-use super::{Server, TemporaryWorldRequest};
+use super::{RuntimeStorage, RuntimeWorldRequest, Server, WorldSource};
 use crate::{
     chunk::{
         chunk_request::{ChunkRequestHandle, ChunkTicketKind},
         status::ChunkStatus,
     },
+    chunk_saver::registry::{WorldStorageOutput, world_folder},
     config::WorldStorageConfig,
     level_data::{GameTimeSource, RespawnData, WorldGenerationSettings},
     loot::random_sequences::RandomSequences,
-    world::{World, WorldConfig},
+    world::{
+        World, WorldConfig,
+        template::{REGION_DIRECTORY, WorldTemplate},
+    },
     worldgen::generator::registry::ValidatedWorldGeneratorConfig,
 };
-use std::sync::Arc;
-use steel_utils::ChunkPos;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use steel_utils::{ChunkPos, Identifier};
+use tokio::fs;
 use tokio_util::task::TaskTracker;
 pub(super) struct PreparedWorld {
     pub(super) world: Arc<World>,
@@ -39,10 +48,116 @@ impl PreparedWorld {
     pub(super) async fn prepare(
         server: Arc<Server>,
         source: Arc<World>,
-        request: TemporaryWorldRequest,
+        request: RuntimeWorldRequest,
         validated: ValidatedWorldGeneratorConfig,
         game_time_source: GameTimeSource,
         random_sequences: Arc<RandomSequences>,
+    ) -> Result<Self, String> {
+        let disk_folder = match (&request.source, request.storage) {
+            (_, RuntimeStorage::Ram) => None,
+            (WorldSource::Template(template), RuntimeStorage::Disk) => {
+                Some(Self::write_disk_clone(&server, &request.key, template).await?)
+            }
+            (WorldSource::Generator { .. }, RuntimeStorage::Disk) => {
+                return Err("disk storage is only available for template clones".into());
+            }
+        };
+        let prepared = Self::build(
+            server,
+            source,
+            request,
+            validated,
+            game_time_source,
+            random_sequences,
+            disk_folder.clone(),
+        )
+        .await;
+        if prepared.is_err()
+            && let Some(folder) = disk_folder
+        {
+            Self::remove_created_folder(&folder).await;
+        }
+        prepared
+    }
+
+    /// Creates the clone's world folder, refusing an existing one, and writes the template's
+    /// chunks into its region directory.
+    async fn write_disk_clone(
+        server: &Server,
+        key: &Identifier,
+        template: &WorldTemplate,
+    ) -> Result<PathBuf, String> {
+        let save_path = server
+            .save_path
+            .as_deref()
+            .ok_or("server has no save path for disk worlds")?;
+        let folder = world_folder(save_path, &key.namespace, &key.path);
+        if let Some(parent) = folder.parent() {
+            fs::create_dir_all(parent)
+                .await
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        fs::create_dir(&folder).await.map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                format!("world folder {} already exists", folder.display())
+            } else {
+                format!("cannot create {}: {e}", folder.display())
+            }
+        })?;
+        if let Err(error) = template.write_regions(&folder.join(REGION_DIRECTORY)).await {
+            Self::remove_created_folder(&folder).await;
+            return Err(format!("cannot write disk clone {key}: {error}"));
+        }
+        Ok(folder)
+    }
+
+    /// Removes a folder this preparation created, so a failed clone leaves nothing behind.
+    async fn remove_created_folder(folder: &Path) {
+        if let Err(error) = fs::remove_dir_all(folder).await {
+            log::error!(
+                "Failed to remove disk clone folder {}: {error}",
+                folder.display()
+            );
+        }
+    }
+
+    /// The generator of unsaved chunks and the storage a world from `source` uses.
+    fn storage(
+        source: &WorldSource,
+        disk_folder: Option<PathBuf>,
+    ) -> (Identifier, WorldStorageOutput) {
+        match (source, disk_folder) {
+            (WorldSource::Generator { generator, .. }, _) => (
+                generator.clone(),
+                WorldStorageOutput {
+                    storage: WorldStorageConfig::RamOnly,
+                    level_data_path: None,
+                },
+            ),
+            (WorldSource::Template(template), None) => (
+                template.generation.generator.clone(),
+                WorldStorageOutput {
+                    storage: WorldStorageConfig::RamClone {
+                        template: Arc::clone(template),
+                    },
+                    level_data_path: None,
+                },
+            ),
+            (WorldSource::Template(template), Some(folder)) => (
+                template.generation.generator.clone(),
+                WorldStorageOutput::disk(folder),
+            ),
+        }
+    }
+
+    async fn build(
+        server: Arc<Server>,
+        source: Arc<World>,
+        request: RuntimeWorldRequest,
+        validated: ValidatedWorldGeneratorConfig,
+        game_time_source: GameTimeSource,
+        random_sequences: Arc<RandomSequences>,
+        disk_folder: Option<PathBuf>,
     ) -> Result<Self, String> {
         let output = server.world_generators.create(
             None,
@@ -50,8 +165,9 @@ impl PreparedWorld {
             request.seed,
             Arc::clone(&source.chunk_map.generation_pool),
         )?;
+        let (generator, storage) = Self::storage(&request.source, disk_folder);
         let generation_settings = WorldGenerationSettings::from_generator_config(
-            request.generator.clone(),
+            generator,
             &output.config,
             output.dimension_type.key.clone(),
             output.dimension_type.min_y,
@@ -65,8 +181,10 @@ impl PreparedWorld {
             WorldConfig {
                 damage_history: Arc::clone(&server.damage_history),
                 game_time_source,
-                storage: WorldStorageConfig::RamOnly,
-                level_data_path: None,
+                storage: storage.storage,
+                level_data_path: storage
+                    .level_data_path
+                    .map(|path| path.to_string_lossy().into_owned()),
                 generator: Arc::new(output.generator),
                 generation_settings,
                 view_distance: server.config.view_distance,
@@ -98,13 +216,21 @@ impl PreparedWorld {
         {
             let mut data = world.level_data.write();
             data.data_mut().set_spawn_pos(request.spawn);
+            data.data_mut().spawn.angle = request.spawn_angle;
             data.data_mut().set_respawn_data(RespawnData::of(
                 request.key.clone(),
                 request.spawn,
-                0.0,
+                request.spawn_angle,
                 0.0,
             ));
             data.data_mut().initialized = true;
+        }
+        if let WorldSource::Template(template) = &request.source {
+            world
+                .replace_world_border(template.world_border)
+                .map_err(|error| {
+                    format!("invalid world border in template {}: {error}", template.key)
+                })?;
         }
         // Prepare the authored spawn before anyone can enter the world.
         let chunk = ChunkPos::from_block_pos(request.spawn);

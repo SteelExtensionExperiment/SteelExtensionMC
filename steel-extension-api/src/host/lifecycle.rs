@@ -26,16 +26,24 @@ pub(crate) struct ExtensionState {
     pub name: &'static str,
     pub version: &'static str,
     pub config: String,
+    /// Absolute `data_root/<name>`; created before init, possibly missing before that.
+    pub data_directory: String,
     menu_asset_ids: SyncMutex<BTreeSet<String>>,
     status: SyncMutex<RegistrationStatus>,
     shutdown: SyncMutex<Vec<(ShutdownCallback, u64)>>,
 }
 impl ExtensionState {
-    pub(super) fn new(name: &'static str, version: &'static str, config: &str) -> Self {
+    pub(super) fn new(
+        name: &'static str,
+        version: &'static str,
+        config: &str,
+        data_directory: String,
+    ) -> Self {
         Self {
             name,
             version,
             config: config.to_owned(),
+            data_directory,
             menu_asset_ids: SyncMutex::default(),
             status: SyncMutex::new(RegistrationStatus::default()),
             shutdown: SyncMutex::new(Vec::new()),
@@ -337,8 +345,8 @@ mod tests {
 
     #[test]
     fn local_menu_ids_are_unique_only_within_the_registering_extension() -> Result<(), String> {
-        let first = ExtensionState::new("first", "1", "");
-        let second = ExtensionState::new("second", "1", "");
+        let first = ExtensionState::new("first", "1", "", String::new());
+        let second = ExtensionState::new("second", "1", "", String::new());
 
         assert_eq!(first.claim_menu_assets("lobby")?, "first:ui/lobby");
         assert!(first.claim_menu_assets("lobby").is_err());

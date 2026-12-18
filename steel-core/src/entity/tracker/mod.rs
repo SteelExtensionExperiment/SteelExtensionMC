@@ -4,6 +4,7 @@
 //! entity tracking range as client chunks, multiplies it by 16, caps it by the
 //! player's view distance, and then checks horizontal squared distance.
 
+mod armor;
 use std::{mem, sync::Arc};
 
 use glam::DVec3;
@@ -29,6 +30,7 @@ use crate::entity::{
 };
 use crate::maps::MapItemSavedData;
 use crate::player::Player;
+pub(crate) use armor::ArmorAudience;
 
 const BLOCKS_PER_CHUNK: f64 = 16.0;
 const FRAMED_MAP_SYNC_INTERVAL_TICKS: i32 = 10;
@@ -86,6 +88,7 @@ struct TrackedEntity {
     last_frame_section: SyncMutex<SectionPos>,
     /// Players currently tracking this entity (interior mutable for concurrent access).
     seen_by: SyncRwLock<FxHashSet<i32>>,
+    armor_audience: ArmorAudience,
 }
 
 impl TrackedEntity {
@@ -207,6 +210,7 @@ impl EntityTracker {
             registered_chunk,
             last_frame_section: SyncMutex::new(SectionPos::from_entity_pos(pos)),
             seen_by: SyncRwLock::new(players_to_notify),
+            armor_audience: ArmorAudience::default(),
         };
 
         assert!(
@@ -773,9 +777,25 @@ impl EntityTracker {
     }
 
     fn send_spawn_packets(&self, entity: &SharedEntity, player: &Player) {
-        let entity_id = entity.id();
-        self.spawn_pairing(entity, player.id())
-            .send_to(entity_id, player);
+        self.with_spawn_pairing(entity, player.id(), player.uuid(), |pairing| {
+            pairing.send_to(entity.id(), player);
+        });
+    }
+
+    fn with_spawn_pairing(
+        &self,
+        entity: &SharedEntity,
+        viewer_id: i32,
+        viewer_uuid: uuid::Uuid,
+        send: impl FnOnce(EntitySpawnPairing),
+    ) {
+        let mut pairing = self.spawn_pairing(entity, viewer_id);
+        self.with_equipment_audience(entity.id(), |audience, _| {
+            if !audience.shows_armor(viewer_uuid) {
+                armor::remove_armor(&mut pairing.equipment);
+            }
+            send(pairing);
+        });
     }
 
     fn spawn_pairing(&self, entity: &SharedEntity, player_id: i32) -> EntitySpawnPairing {

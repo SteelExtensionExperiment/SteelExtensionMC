@@ -69,6 +69,7 @@ impl Player {
         }
 
         self.set_seen_credits(old_player.has_seen_credits());
+        *self.combat_profile.lock() = old_player.combat_profile();
         let residence = old_player.residence.lock().clone();
         *self.residence.lock() = residence;
 

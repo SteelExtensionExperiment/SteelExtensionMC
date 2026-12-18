@@ -272,14 +272,9 @@ impl ChunkGenerationTask {
         needs_generation: bool,
         chunk_holder: &Arc<ChunkHolder>,
     ) -> bool {
-        let published_status = chunk_holder.published_status();
-
-        let generate;
-        if let Some(published_status) = published_status {
-            generate = status > published_status;
-        } else {
-            generate = true;
-        }
+        let generate = chunk_holder
+            .persisted_status()
+            .is_none_or(|persisted_status| status > persisted_status);
 
         let pyramid = if generate {
             &GENERATION_PYRAMID

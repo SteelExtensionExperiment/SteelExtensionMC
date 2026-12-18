@@ -19,20 +19,20 @@
 mod handlers;
 pub mod more;
 
-use crate::{BlockPos, PlayerId, Position};
 use stabby::string::String as ApiString;
 
+use crate::{BlockPos, PlayerId, Position};
 pub use api::{
-    BlockBreakEvent, BlockPlaceEvent, ChatEvent, CommandEvent, DamageEvent, DeathEvent,
-    InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent, TeleportEvent,
+    BlockBreakEvent, BlockPlaceEvent, BucketEmptyEvent, ChatEvent, CommandEvent, DamageEvent,
+    DeathEvent, InteractEvent, JoinEvent, MoveEvent, PreLoginEvent, QuitEvent, TeleportEvent,
 };
 pub use more::api::{
     ChunkLoadEvent, ChunkUnloadEvent, DropItemEvent, EntityDeathEvent, EntitySpawnEvent,
-    ExpChangeEvent, ExplosionEvent, FoodLevelChangeEvent, GameModeChangeEvent, InteractEntityEvent,
-    InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent, ItemHeldEvent, PickupItemEvent,
-    PistonEvent, PluginMessageEvent, RespawnEvent, ServerCommandEvent, ServerListPingEvent,
-    SignChangeEvent, SwapHandsEvent, ToggleEvent, WeatherChangeEvent, WorldChangeEvent,
-    WorldLoadEvent, WorldUnloadEvent,
+    ExpChangeEvent, ExplosionEvent, FinishUseEvent, FoodLevelChangeEvent, GameModeChangeEvent,
+    InteractEntityEvent, InventoryClickEvent, InventoryCloseEvent, InventoryOpenEvent,
+    ItemHeldEvent, PickupItemEvent, PistonEvent, PluginMessageEvent, RespawnEvent,
+    ServerCommandEvent, ServerListPingEvent, SignChangeEvent, SwapHandsEvent, ToggleEvent,
+    WeatherChangeEvent, WorldChangeEvent, WorldLoadEvent, WorldUnloadEvent,
 };
 
 /// Which player state a [`ToggleEvent`] changes.
@@ -227,19 +227,21 @@ pub struct EntityInfo {
 #[stabby::host_api]
 /// Event handles and subscriptions.
 pub mod api {
-    use super::{EntityInfo, EventPriority, Face, Hand, InteractAction, Location};
-    use crate::{BlockPos, BlockState, Hooks, PlayerId, Position, Server, World, players::Uuid};
+    use stabby::vec::Vec as ApiVec;
     use stabby::{option::Option as StableOption, str::Str, string::String as ApiString};
 
-    use crate::ApiResult;
-    #[cfg(feature = "host")]
-    use crate::host::events::{
-        self as host, BreakAccess, ChatAccess, CommandAccess, DamageAccess, DeathAccess,
-        InteractAccess, JoinAccess, MoveAccess, PlaceAccess, PreLoginAccess, QuitAccess,
-        TeleportAccess,
-    };
     #[cfg(feature = "host")]
     use steel_core::entity::Entity;
+
+    use super::{EntityInfo, EventPriority, Face, Hand, InteractAction, Location};
+    #[cfg(feature = "host")]
+    use crate::host::events::{
+        self as host, BreakAccess, BucketEmptyAccess, ChatAccess, CommandAccess, DamageAccess,
+        DeathAccess, InteractAccess, JoinAccess, MoveAccess, PlaceAccess, PreLoginAccess,
+        QuitAccess, TeleportAccess,
+    };
+    use crate::{ApiResult, block_behavior::types::ItemStack};
+    use crate::{BlockPos, BlockState, Hooks, PlayerId, Position, Server, World, players::Uuid};
 
     /// A connecting player, before admission.
     #[opaque]
@@ -259,6 +261,9 @@ pub mod api {
     /// A player block break.
     #[opaque]
     pub struct BlockBreakEvent<'a>(&'a mut BreakAccess<'a>);
+    /// A filled bucket about to empty at the resolved destination.
+    #[opaque]
+    pub struct BucketEmptyEvent<'a>(&'a mut BucketEmptyAccess<'a>);
     /// A player block placement.
     #[opaque]
     pub struct BlockPlaceEvent<'a>(&'a mut PlaceAccess<'a>);
@@ -359,6 +364,17 @@ pub mod api {
                 token,
             );
         }
+        /// Subscribes to bucket use after the destination is known.
+        pub fn subscribe_bucket_empty(
+            &mut self,
+            priority: EventPriority,
+            ignore_cancelled: bool,
+            callback: extern "C" fn(BucketEmptyEvent<'_>, u64),
+            token: u64,
+        ) {
+            host::bucket_empty(self.host_mut(), priority, ignore_cancelled, callback, token);
+        }
+
         /// Subscribes `callback(event, token)` to clicks.
         pub fn subscribe_interact(
             &mut self,
@@ -644,6 +660,41 @@ pub mod api {
         }
     }
 
+    impl<'a> BucketEmptyEvent<'a> {
+        /// Player using the bucket.
+        pub fn player(&self) -> PlayerId {
+            host::player_id(&self.host().event.player)
+        }
+
+        /// World containing the destination.
+        pub fn world(&self) -> World<'a> {
+            World::from_host(self.host().world())
+        }
+
+        /// Actual target after resolving the clicked face and waterlogging.
+        pub fn pos(&self) -> BlockPos {
+            host::block_pos(self.host().event.pos)
+        }
+
+        /// Registry key of the bucket's fluid.
+        pub fn fluid(&self) -> ApiString {
+            self.host().event.fluid.key.to_string().into()
+        }
+
+        /// Whether the bucket stays full.
+        pub fn is_cancelled(&self) -> bool {
+            self.host().event.cancelled
+        }
+
+        /// Cancels or restores the bucket use.
+        pub fn set_cancelled(&mut self, cancelled: bool) {
+            let access = self.host_mut();
+            if access.writable() {
+                access.event.cancelled = cancelled;
+            }
+        }
+    }
+
     impl<'a> BlockPlaceEvent<'a> {
         /// Placing player.
         #[must_use]
@@ -664,6 +715,11 @@ pub mod api {
         #[must_use]
         pub fn pos(&self) -> BlockPos {
             host::block_pos(self.host().event.pos)
+        }
+        /// Item used for this placement, including its extension data.
+        #[must_use]
+        pub fn item(&self) -> crate::items::ItemSpec {
+            crate::host::items::to_spec(&self.host().event.item)
         }
         /// Clicked block the placement is against.
         #[must_use]
@@ -732,6 +788,11 @@ pub mod api {
         pub fn item(&self) -> ApiString {
             self.host().event.item.to_string().into()
         }
+        /// Whether the player is requesting secondary use (normally while sneaking).
+        #[must_use]
+        pub fn is_secondary_use_active(&self) -> bool {
+            self.host().event.player.is_secondary_use_active()
+        }
         /// Whether the click is ignored.
         #[must_use]
         pub fn is_cancelled(&self) -> bool {
@@ -773,6 +834,16 @@ pub mod api {
                 .map(host::entity_info)
                 .into()
         }
+        /// Entity that delivered the damage, such as the arrow fired by the attacker.
+        #[must_use]
+        pub fn direct_entity(&self) -> StableOption<EntityInfo> {
+            self.host()
+                .event
+                .direct_entity
+                .as_ref()
+                .map(host::entity_info)
+                .into()
+        }
         /// Damage type key, such as `minecraft:fall`.
         #[must_use]
         pub fn cause(&self) -> ApiString {
@@ -805,6 +876,73 @@ pub mod api {
     }
 
     impl<'a> DeathEvent<'a> {
+        /// Registry key of the lethal damage type.
+        #[must_use]
+        pub fn cause(&self) -> ApiString {
+            self.host().event.damage_type.key.to_string().into()
+        }
+
+        /// Whether game rules, game mode and the event currently allow inventory drops.
+        #[must_use]
+        pub fn has_inventory_drops(&self) -> bool {
+            self.host().event.has_inventory_drops()
+        }
+
+        /// Takes ownership of this death's inventory drops, preserving native components.
+        /// Further calls see empty slots. When inventory is retained it is left intact.
+        pub fn take_inventory_drops(&mut self) -> ApiResult<ApiVec<ItemStack>> {
+            let access = self.host_mut();
+            if !access.writable() {
+                return Err(ApiString::from("a monitor cannot take death drops")).into();
+            }
+            Ok(access
+                .event
+                .take_inventory_drops()
+                .into_iter()
+                .map(ItemStack::from_host)
+                .collect())
+            .into()
+        }
+
+        /// Entity credited with this kill, including combat followed by environmental damage.
+        #[must_use]
+        pub fn killer(&self) -> StableOption<EntityInfo> {
+            self.host()
+                .event
+                .killer
+                .as_ref()
+                .map(host::entity_info)
+                .into()
+        }
+
+        /// Whether inventory loss at death spawns item entities.
+        #[must_use]
+        pub fn drop_items(&self) -> bool {
+            self.host().event.options.drop_items
+        }
+
+        /// Controls item spawning when the player loses their inventory. The keep-inventory
+        /// rule and experience drops retain their normal behavior.
+        pub fn set_drop_items(&mut self, drop_items: bool) {
+            let access = self.host_mut();
+            if access.writable() {
+                access.event.options.drop_items = drop_items;
+            }
+        }
+
+        /// Whether this death starts a respawn without waiting for the client request.
+        #[must_use]
+        pub fn immediate_respawn(&self) -> bool {
+            self.host().event.options.immediate_respawn
+        }
+
+        /// Overrides the world's immediate-respawn rule for this death.
+        pub fn set_immediate_respawn(&mut self, immediate: bool) {
+            let access = self.host_mut();
+            if access.writable() {
+                access.event.options.immediate_respawn = immediate;
+            }
+        }
         /// Dead player.
         #[must_use]
         pub fn player(&self) -> PlayerId {
@@ -823,20 +961,20 @@ pub mod api {
         /// Death message as JSON, if any.
         #[must_use]
         pub fn message(&self) -> StableOption<ApiString> {
-            host::text_json(self.host().event.message.as_ref())
+            host::text_json(self.host().event.options.message.as_ref())
         }
         /// Replaces the death message (JSON or plain text).
         pub fn set_message(&mut self, message: Str<'_>) {
             let access = self.host_mut();
             if access.writable() {
-                access.event.message = Some(host::parse_text(message.as_str()));
+                access.event.options.message = Some(host::parse_text(message.as_str()));
             }
         }
         /// Suppresses the death message.
         pub fn clear_message(&mut self) {
             let access = self.host_mut();
             if access.writable() {
-                access.event.message = None;
+                access.event.options.message = None;
             }
         }
     }

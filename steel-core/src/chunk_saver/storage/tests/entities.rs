@@ -12,7 +12,7 @@ use crate::behavior::{
     BlockHitResult, ITEM_BEHAVIORS, InteractionResult, UseOnContext, items::MapItem,
 };
 use crate::entity::ActiveMobEffect;
-use crate::entity::entities::{EndCrystalEntity, PigEntity};
+use crate::entity::entities::{EndCrystalEntity, PigEntity, TextDisplayEntity};
 use crate::entity::next_entity_id;
 use crate::entity::prelude::*;
 use crate::entity::{ENTITY_LOAD_MAX_HORIZONTAL_POSITION, ENTITY_LOAD_MAX_VERTICAL_POSITION};
@@ -786,6 +786,26 @@ fn runtime_entity_passengers_skip_non_serializable_entities_like_vanilla() {
     assert_eq!(loaded.status, ChunkStatus::Full);
     assert_eq!(loaded.pending_entities.len(), 1);
     assert_eq!(loaded.pending_entities[0].uuid(), vehicle_uuid);
+}
+
+#[test]
+fn hologram_text_display_is_not_saved_but_summoned_one_is() {
+    init_globals();
+
+    let position = DVec3::new(5.5, 6.0, 7.5);
+    let hologram: SharedEntity =
+        TextDisplayEntity::new_hologram(next_entity_id(), position, Weak::new());
+    let summoned: SharedEntity = TextDisplayEntity::new(
+        &vanilla_entities::TEXT_DISPLAY,
+        next_entity_id(),
+        position,
+        Weak::new(),
+    );
+
+    let saved = ChunkStorage::entities_to_persistent(&[hologram, Arc::clone(&summoned)]);
+
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].uuid, *summoned.uuid().as_bytes());
 }
 
 #[test]

@@ -1,12 +1,82 @@
-use steel_protocol::packets::game::ChatTypeBound;
+use std::{cell::OnceCell, collections::BTreeSet};
+
+use uuid::Uuid;
+
+use steel_protocol::packets::game::{CSetEquipment, ChatTypeBound, EquipmentSlotItem};
+use steel_registry::{equipment::EquipmentSlot, item_stack::ItemStack};
 
 use super::{
     CPlayerChat, CSystemChat, ChunkPos, ClientPacket, ConnectionProtocol, EncodedPacket, Entity,
     EntityMovementSyncPacket, NetworkConnection, Player, PlayerChunkView, World,
 };
+use crate::inventory::equipment::EntityEquipment;
 use crate::player::chat::OutgoingChatMessage;
 
 impl World {
+    /// Restricts a tracked player's humanoid armor to the listed viewers. Clearing
+    /// the restriction restores the currently worn stacks, including empty slots.
+    /// This changes the remote presentation only; hands and the owner's inventory
+    /// continue to use normal equipment synchronization.
+    pub fn set_armor_viewers(&self, wearer: &Player, viewers: Option<BTreeSet<Uuid>>) -> bool {
+        self.entity_tracker
+            .set_armor_audience(wearer.id(), viewers, |before, after, seen_by| {
+                let visible = OnceCell::new();
+                let hidden = OnceCell::new();
+                for id in seen_by {
+                    let Some(viewer) = self.players.get_by_entity_id(*id) else {
+                        continue;
+                    };
+                    let show = after.shows_armor(viewer.uuid());
+                    if before.shows_armor(viewer.uuid()) != show {
+                        let packet = if show { &visible } else { &hidden };
+                        if let Some(packet) =
+                            packet.get_or_init(|| self.armor_snapshot(wearer, show))
+                        {
+                            viewer.connection.send_encoded(packet.clone());
+                        }
+                    }
+                }
+            })
+    }
+
+    fn armor_snapshot(&self, wearer: &Player, visible: bool) -> Option<EncodedPacket> {
+        let inventory = visible.then(|| wearer.inventory.lock());
+        let slots = EquipmentSlot::ARMOR_SLOTS.map(|slot| EquipmentSlotItem {
+            slot,
+            item_stack: inventory
+                .as_ref()
+                .map_or_else(ItemStack::empty, |items| items.get_ref(slot).clone()),
+        });
+        self.encode_play(CSetEquipment::new(wearer.id(), slots.into()))
+    }
+
+    pub(super) fn broadcast_equipment(&self, packet: CSetEquipment) {
+        self.entity_tracker
+            .with_equipment_audience(packet.entity_id, |audience, seen_by| {
+                let hidden_delta = audience.hidden_delta(&packet.slots);
+                let has_hidden_slots = hidden_delta.is_some();
+                let filtered = hidden_delta
+                    .filter(|slots| !slots.is_empty())
+                    .and_then(|slots| {
+                        self.encode_play(CSetEquipment::new(packet.entity_id, slots))
+                    });
+                let original = self.encode_play(packet);
+                for id in seen_by {
+                    let Some(viewer) = self.players.get_by_entity_id(*id) else {
+                        continue;
+                    };
+                    let update = if has_hidden_slots && !audience.shows_armor(viewer.uuid()) {
+                        &filtered
+                    } else {
+                        &original
+                    };
+                    if let Some(update) = update {
+                        viewer.connection.send_encoded(update.clone());
+                    }
+                }
+            });
+    }
+
     /// Broadcasts a chat message (signed or not) to all players
     pub fn broadcast_chat(&self, outgoing: &OutgoingChatMessage, chat_type: &ChatTypeBound) {
         self.players.iter_players(|_, recipient| {

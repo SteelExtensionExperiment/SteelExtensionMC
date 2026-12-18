@@ -53,9 +53,7 @@ impl CompileNumberProvider for IntUniform {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream {
         let min = compiler.int_provider(&self.min);
         let max = compiler.int_provider(&self.max);
-        quote! {{ let min = #min; let max = #max;
-            if min >= max { min } else { ctx.rng.next_i32_between(min, max) }
-        }}
+        quote! {{ let min = #min; let max = #max; crate::loot::numbers::uniform_int(ctx.rng, min, max) }}
     }
 }
 #[derive(Deserialize)]
@@ -96,9 +94,7 @@ impl CompileNumberProvider for FloatUniform {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream {
         let min = compiler.float_provider(&self.min);
         let max = compiler.float_provider(&self.max);
-        quote! {{ let min = #min; let max = #max;
-            if min >= max { min } else { ctx.rng.next_f32() * (max - min) + min }
-        }}
+        quote! {{ let min = #min; let max = #max; crate::loot::numbers::uniform_float(ctx.rng, min, max) }}
     }
 }
 #[derive(Deserialize)]

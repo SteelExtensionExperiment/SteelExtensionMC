@@ -13,6 +13,7 @@ use steel_registry::{vanilla_blocks, vanilla_items};
 use steel_utils::types::UpdateFlags;
 
 use super::*;
+use crate::server::world_operations::WorldOperationId;
 use crate::{
     bootstrap::init_globals,
     config::ResolvedDomainConfig,
@@ -24,7 +25,10 @@ use crate::{
     world::LevelReader,
 };
 
-async fn finish(server: &Arc<Server>, id: WorldOperationId) -> Result<Identifier, String> {
+pub(super) async fn finish(
+    server: &Arc<Server>,
+    id: WorldOperationId,
+) -> Result<Identifier, String> {
     let deadline = Instant::now() + Duration::from_secs(10);
     for tick in 1.. {
         server.tick_jobs(tick, true);
