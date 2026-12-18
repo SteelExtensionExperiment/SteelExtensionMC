@@ -173,7 +173,7 @@ impl KnockbackConfig {
             vertical_limit: 0.400_000_005_960_464_5,
             extra_horizontal: 0.5,
             extra_vertical: 0.1,
-            velocity_inheritance: 0.0,
+            velocity_inheritance: 1.0,
             attacker_slowdown_factor: 0.6,
             air_vertical_kb: true,
             sync_attacker_slowdown: false,
@@ -196,6 +196,8 @@ pub struct CombatProfile {
     pub disable_collision: bool,
     /// Automatically attaches 1.8-style `minecraft:blocks_attacks` to swords.
     pub auto_sword_blocking: bool,
+    /// Automatically attaches MC 1.8.8 `0.1`-block hitbox margin via `minecraft:attack_range` to swords.
+    pub classic_hitbox_margin: bool,
     /// Uses 1.8.8 natural regeneration (no saturation fast-regen, `3.0` exhaustion per heal).
     pub legacy_regen: bool,
     /// Reserved foundation flag for optional 1.8 sword/sharpness/armor damage formulas.
@@ -212,6 +214,7 @@ impl CombatProfile {
             style: CombatStyle::Modern,
             disable_collision: false,
             auto_sword_blocking: false,
+            classic_hitbox_margin: false,
             legacy_regen: false,
             legacy_combat_damage: false,
         }
@@ -226,6 +229,7 @@ impl CombatProfile {
             style: CombatStyle::Classic,
             disable_collision: true,
             auto_sword_blocking: true,
+            classic_hitbox_margin: true,
             legacy_regen: true,
             legacy_combat_damage: false,
         }

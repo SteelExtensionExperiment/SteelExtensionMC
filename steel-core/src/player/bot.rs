@@ -45,6 +45,7 @@ struct BotState {
     input: BotInput,
     target: Option<BlockPos>,
     progress: f32,
+    was_sprinting: bool,
 }
 impl Player {
     /// Whether this actor is controlled by the host instead of a network client.
@@ -67,10 +68,10 @@ impl Player {
         let Some(bot) = &self.bot else {
             return;
         };
-        let (input, previous, mut progress) = {
+        let (input, previous, mut progress, was_sprinting) = {
             let mut state = bot.state.lock();
             let input = mem::take(&mut state.input);
-            (input, state.target, state.progress)
+            (input, state.target, state.progress, state.was_sprinting)
         };
         self.set_rotation((input.yaw, input.pitch.clamp(-90.0, 90.0)));
         self.movement.lock().set_last_client_input(input.movement);
@@ -81,7 +82,11 @@ impl Player {
             input.movement.forward_intent(),
         ));
         living.set_jumping(input.movement.jump());
-        living.set_sprinting(input.movement.sprint());
+        let sprinting = input.movement.sprint();
+        if sprinting && !was_sprinting {
+            self.reset_sprint_knockback();
+        }
+        living.set_sprinting(sprinting);
         let world = self.get_world();
         let target = input.dig.filter(|pos| {
             self.is_within_block_interaction_range(*pos)
@@ -127,5 +132,6 @@ impl Player {
         let mut state = bot.state.lock();
         state.target = target;
         state.progress = progress;
+        state.was_sprinting = sprinting;
     }
 }

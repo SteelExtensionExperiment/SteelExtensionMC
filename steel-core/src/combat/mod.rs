@@ -10,9 +10,9 @@ mod dispatch;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use dispatch::{
-    CLASSIC_ATTACK_EXHAUSTION, CLASSIC_ATTACK_SPEED_BONUS, CLASSIC_REGEN_EXHAUSTION,
-    apply_attack_knockback, classic_sword_blocks_attacks, receive_knockback,
-    resolve_combat_profiles,
+    CLASSIC_ATTACK_EXHAUSTION, CLASSIC_ATTACK_SPEED_BONUS, CLASSIC_HITBOX_MARGIN,
+    CLASSIC_REGEN_EXHAUSTION, apply_attack_knockback, classic_sword_attack_range,
+    classic_sword_blocks_attacks, receive_knockback, resolve_combat_profiles,
 };
 
 /// Vanilla 1.8.8 vertical knockback ceiling (`0.4000000059604645`).
@@ -119,7 +119,7 @@ impl KnockbackConfig {
             extra_horizontal: DEFAULT_EXTRA_HORIZONTAL_KNOCKBACK,
             extra_vertical: DEFAULT_EXTRA_VERTICAL_KNOCKBACK,
             air_vertical_kb: true,
-            velocity_inheritance: 0.0,
+            velocity_inheritance: 1.0,
             attacker_slowdown_factor: DEFAULT_ATTACKER_SLOWDOWN_FACTOR,
             sync_attacker_slowdown: false,
             require_sprint_reset: true,
@@ -147,6 +147,8 @@ pub struct CombatProfile {
     pub disable_collision: bool,
     /// Automatically attaches 1.8-style `minecraft:blocks_attacks` to swords in inventory.
     pub auto_sword_blocking: bool,
+    /// Automatically attaches MC 1.8.8 `0.1`-block hitbox margin via `minecraft:attack_range` to swords.
+    pub classic_hitbox_margin: bool,
     /// Uses 1.8.8 natural regeneration (no saturation fast-regen, `3.0` exhaustion per heal).
     pub legacy_regen: bool,
     /// Reserved foundation flag for optional 1.8 sword/sharpness/armor damage formulas.
@@ -163,6 +165,7 @@ impl CombatProfile {
             max_no_damage_ticks: DEFAULT_MAX_NO_DAMAGE_TICKS,
             disable_collision: false,
             auto_sword_blocking: false,
+            classic_hitbox_margin: false,
             legacy_regen: false,
             legacy_combat_damage: false,
         }
@@ -177,6 +180,7 @@ impl CombatProfile {
             max_no_damage_ticks: DEFAULT_MAX_NO_DAMAGE_TICKS,
             disable_collision: true,
             auto_sword_blocking: true,
+            classic_hitbox_margin: true,
             legacy_regen: true,
             legacy_combat_damage: false,
         }
@@ -286,6 +290,7 @@ struct CombatProfilePatch {
     max_no_damage_ticks: Option<i32>,
     disable_collision: Option<bool>,
     auto_sword_blocking: Option<bool>,
+    classic_hitbox_margin: Option<bool>,
     legacy_regen: Option<bool>,
     legacy_combat_damage: Option<bool>,
 }
@@ -306,6 +311,9 @@ impl CombatProfilePatch {
         }
         if let Some(v) = self.auto_sword_blocking {
             base.auto_sword_blocking = v;
+        }
+        if let Some(v) = self.classic_hitbox_margin {
+            base.classic_hitbox_margin = v;
         }
         if let Some(v) = self.legacy_regen {
             base.legacy_regen = v;

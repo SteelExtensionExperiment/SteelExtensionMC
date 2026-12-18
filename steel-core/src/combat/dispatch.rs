@@ -6,7 +6,9 @@ use glam::DVec3;
 use steel_math::trig;
 use steel_protocol::packets::game::CSetEntityMotion;
 use steel_registry::data_components::BlocksAttacks;
-use steel_registry::data_components::vanilla_components::{DamageReduction, ItemDamageFunction};
+use steel_registry::data_components::vanilla_components::{
+    AttackRange, DamageReduction, ItemDamageFunction,
+};
 use steel_registry::{RegistryHolderSet, vanilla_entities};
 use steel_utils::Identifier;
 
@@ -21,6 +23,8 @@ pub const CLASSIC_ATTACK_SPEED_BONUS: f64 = 1020.0;
 pub const CLASSIC_ATTACK_EXHAUSTION: f32 = 0.3;
 /// Vanilla 1.8.8 exhaustion added per natural health regeneration tick (`FoodMetaData`).
 pub const CLASSIC_REGEN_EXHAUSTION: f32 = 3.0;
+/// Vanilla 1.8.8 entity collision border size (`Entity.getCollisionBorderSize() = 0.1F`).
+pub const CLASSIC_HITBOX_MARGIN: f32 = 0.1;
 
 const CLASSIC_KNOCKBACK_DIRECTION_EPSILON_SQ: f64 = 1.0e-4;
 const MODERN_KNOCKBACK_DIRECTION_EPSILON_SQ: f64 = 1.0e-5;
@@ -112,7 +116,13 @@ pub fn apply_attack_knockback(
             current_vel.z * slowdown,
         );
         attacker.set_velocity(slowed);
-        attacker.living().set_sprinting(false);
+        // In Classic mode, modern clients immediately re-enable sprint on a held sprint key
+        // without re-sending `StartSprinting`, so forcing `set_sprinting(false)` on the server
+        // permanently desyncs `is_sprinting()` after the first hit. W-tap resets are tracked via
+        // `sprint_knockback_ready` instead.
+        if !attacker_profile.is_classic() {
+            attacker.living().set_sprinting(false);
+        }
         if kb.sync_attacker_slowdown {
             let known = attacker.known_movement();
             let client_slowed = DVec3::new(known.x * slowdown, known.y, known.z * slowdown);
@@ -127,7 +137,11 @@ pub fn apply_attack_knockback(
         let velocity = target.velocity();
         player.send_packet(CSetEntityMotion::new(target.id(), velocity));
         target.clear_hurt_mark();
-        target.set_velocity(old_movement);
+        // Network players simulate knockback client-side; server-controlled bots retain their
+        // server-side velocity so native travel physics move them realistically.
+        if !player.is_server_controlled() {
+            target.set_velocity(old_movement);
+        }
     }
 }
 
@@ -231,4 +245,18 @@ pub fn classic_sword_blocks_attacks() -> BlocksAttacks {
         None,
     )
     .expect("classic sword BlocksAttacks constants are valid")
+}
+
+/// Builds the `minecraft:attack_range` component replicating MC 1.8.8's `0.1`-block
+/// entity collision border (`Entity.getCollisionBorderSize()`) at standard 3.0-block reach.
+#[must_use]
+pub const fn classic_sword_attack_range() -> AttackRange {
+    AttackRange {
+        min_reach: 0.0,
+        max_reach: 3.0,
+        min_creative_reach: 0.0,
+        max_creative_reach: 5.0,
+        hitbox_margin: CLASSIC_HITBOX_MARGIN,
+        mob_factor: 1.0,
+    }
 }

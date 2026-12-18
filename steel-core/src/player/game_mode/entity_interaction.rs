@@ -135,7 +135,7 @@ impl Player {
 
         *last_item = main_hand_item;
         drop(last_item);
-        self.ensure_held_sword_blocking_synced();
+        self.ensure_held_sword_components_synced();
     }
 
     pub(crate) fn reset_attack_strength_ticker(&self) {
@@ -580,7 +580,7 @@ impl Player {
         let full_strength_attack =
             is_classic || attack_strength_scale > FULL_ATTACK_STRENGTH_SCALE_THRESHOLD;
         let sprint_kb_allowed =
-            !attacker_profile.knockback.require_sprint_reset || self.consume_sprint_knockback();
+            !attacker_profile.knockback.require_sprint_reset || self.is_sprint_knockback_ready();
         let knockback_attack =
             self.living().is_sprinting() && full_strength_attack && sprint_kb_allowed;
         if knockback_attack && !is_classic {
@@ -613,6 +613,9 @@ impl Player {
         };
         let was_hurt = entity.hurt(&target_world, &damage_source, total_damage);
         if was_hurt {
+            if knockback_attack && attacker_profile.knockback.require_sprint_reset {
+                let _ = self.consume_sprint_knockback();
+            }
             let sprint_knockback = if knockback_attack { 0.5 } else { 0.0 };
             crate::combat::apply_attack_knockback(
                 self,

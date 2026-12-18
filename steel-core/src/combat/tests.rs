@@ -5,8 +5,9 @@ use steel_registry::{vanilla_damage_types, vanilla_entities};
 use steel_utils::types::Difficulty;
 
 use crate::combat::{
-    CLASSIC_REGEN_EXHAUSTION, CombatConfig, CombatProfile, CombatStyle, MixedCombatPolicy,
-    classic_sword_blocks_attacks, resolve_combat_profiles,
+    CLASSIC_HITBOX_MARGIN, CLASSIC_REGEN_EXHAUSTION, CombatConfig, CombatProfile, CombatStyle,
+    MixedCombatPolicy, classic_sword_attack_range, classic_sword_blocks_attacks,
+    resolve_combat_profiles,
 };
 use crate::entity::LivingEntityBase;
 use crate::player::food_data::{FoodData, FoodTickResult};
@@ -172,5 +173,14 @@ fn combat_config_deserializes_partial_toml_overrides() {
     assert!((parsed.classic.knockback.vertical - 0.38).abs() < f64::EPSILON);
     // Unspecified fields keep classic defaults.
     assert!(parsed.classic.knockback.air_vertical_kb);
+    assert!((parsed.classic.knockback.velocity_inheritance - 1.0).abs() < f64::EPSILON);
     assert!(parsed.classic.disable_collision);
+    assert!(parsed.classic.classic_hitbox_margin);
+}
+
+#[test]
+fn classic_sword_attack_range_uses_1_8_8_hitbox_margin() {
+    let range = classic_sword_attack_range();
+    assert!((range.max_reach - 3.0).abs() < f32::EPSILON);
+    assert!((range.hitbox_margin - CLASSIC_HITBOX_MARGIN).abs() < f32::EPSILON);
 }
