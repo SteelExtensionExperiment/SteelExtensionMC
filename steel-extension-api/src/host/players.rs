@@ -27,6 +27,24 @@ use crate::{
     },
 };
 
+pub(crate) fn set_armor_viewers(
+    server: &CoreServer,
+    id: PlayerId,
+    viewers: Option<&[crate::players::Uuid]>,
+) -> Result<(), String> {
+    let player = find(server, id)?;
+    let viewers = viewers.map(|ids| {
+        ids.iter()
+            .map(|id| uuid::Uuid::from_bytes(id.bytes))
+            .collect()
+    });
+    if player.get_world().set_armor_viewers(&player, viewers) {
+        Ok(())
+    } else {
+        Err("player is no longer tracked in this world".into())
+    }
+}
+
 /// Finds the online player with this exact session identity.
 pub(crate) fn find(server: &CoreServer, id: PlayerId) -> Result<Arc<Player>, String> {
     server

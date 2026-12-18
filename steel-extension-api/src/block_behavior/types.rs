@@ -118,7 +118,7 @@ host_value!(
     fall_damage_storage,
     FallDamage = core_types::EntityFallDamage
 );
-host_value!(item_stack_storage, ItemStack = core_types::ItemStack);
+host_value!(item_stack_storage, ItemStack = core_types::ItemStack; read);
 host_value!(
     pickup_result_storage,
     PickupResult = core_types::PickupResult

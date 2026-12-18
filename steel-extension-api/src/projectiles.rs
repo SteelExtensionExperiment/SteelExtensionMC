@@ -52,6 +52,29 @@ pub mod api {
     pub struct Impact<'a>(&'a ImpactAccess<'a>);
 
     impl<'a> World<'a> {
+        /// Returns the live position of a custom projectile launched by this player.
+        /// Discarded projectiles and handles from another shooter are absent.
+        pub fn thrown_position(
+            &self,
+            player: crate::players::Uuid,
+            projectile: i32,
+        ) -> ApiOption<Position> {
+            host::thrown_position(self.host(), player, projectile).into()
+        }
+
+        /// Spawns primed TNT with the placing player as its owner.
+        /// The fuse must be in 1..=32767 ticks so it survives saving and loading.
+        pub fn spawn_primed_tnt(
+            &self,
+            player: PlayerId,
+            pos: BlockPos,
+            fuse_ticks: i32,
+        ) -> ApiResult<i32> {
+            host::spawn_primed_tnt(self.host(), player, pos, fuse_ticks)
+                .map_err(ApiString::from)
+                .into()
+        }
+
         /// Throws an item from this player's eyes, using the player's current aim.
         /// The callback runs once on impact, without locks held across the native boundary.
         pub fn throw_projectile(
@@ -90,6 +113,14 @@ pub mod api {
         }
     }
     impl<'a> Impact<'a> {
+        /// Explodes at the impact point with this projectile as source and its owner as attacker.
+        /// The mob-griefing rule governs block damage and ignition.
+        pub fn explode(&self, radius: f32, fire: bool) -> ApiResult<()> {
+            host::explode(self.host(), radius, fire)
+                .map_err(ApiString::from)
+                .into()
+        }
+
         /// Rendered projectile item, including the data attached when it was launched.
         #[must_use]
         pub fn item(&self) -> ItemSpec {

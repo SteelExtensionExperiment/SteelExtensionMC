@@ -6,26 +6,28 @@
 #[stabby::host_api]
 /// Iteration-2 event handles and subscriptions.
 pub mod api {
-    use crate::command::SenderKind;
-    use crate::events::{ClickKind, EntityInfo, Face, Hand, Location, ToggleKind};
-    use crate::items::ItemSpec;
-    use crate::{BlockPos, GameMode, Hooks, PlayerId, Position, Server, World};
     use stabby::{
         option::Option as StableOption, slice::Slice, str::Str, string::String as ApiString,
         vec::Vec as ApiVec,
     };
 
     #[cfg(feature = "host")]
+    use steel_core::entity::Entity;
+
+    use crate::command::SenderKind;
+    use crate::events::{ClickKind, EntityInfo, Face, Hand, Location, ToggleKind};
+    #[cfg(feature = "host")]
     use crate::host::events::{
         self as host, ChunkLoadAccess, ChunkUnloadAccess, DropItemAccess, EntityDeathAccess,
-        EntitySpawnAccess, ExpChangeAccess, ExplosionAccess, FoodLevelAccess, GameModeAccess,
-        InteractEntityAccess, InventoryClickAccess, InventoryCloseAccess, InventoryOpenAccess,
-        ItemHeldAccess, PickupItemAccess, PistonAccess, PluginMessageAccess, RespawnAccess,
-        ServerCommandAccess, ServerListPingAccess, SignChangeAccess, SwapHandsAccess, ToggleAccess,
-        WeatherChangeAccess, WorldChangeAccess, WorldLoadAccess, WorldUnloadAccess,
+        EntitySpawnAccess, ExpChangeAccess, ExplosionAccess, FinishUseAccess, FoodLevelAccess,
+        GameModeAccess, InteractEntityAccess, InventoryClickAccess, InventoryCloseAccess,
+        InventoryOpenAccess, ItemHeldAccess, PickupItemAccess, PistonAccess, PluginMessageAccess,
+        RespawnAccess, ServerCommandAccess, ServerListPingAccess, SignChangeAccess,
+        SwapHandsAccess, ToggleAccess, WeatherChangeAccess, WorldChangeAccess, WorldLoadAccess,
+        WorldUnloadAccess,
     };
-    #[cfg(feature = "host")]
-    use steel_core::entity::Entity;
+    use crate::items::ItemSpec;
+    use crate::{BlockPos, GameMode, Hooks, PlayerId, Position, Server, World};
 
     /// A player respawned; the player has a new entity ID.
     #[opaque]
@@ -45,6 +47,9 @@ pub mod api {
     /// A main/off hand swap.
     #[opaque]
     pub struct SwapHandsEvent<'a>(&'a mut SwapHandsAccess<'a>);
+    /// A player finishing active item use.
+    #[opaque]
+    pub struct FinishUseEvent<'a>(&'a mut FinishUseAccess<'a>);
     /// A player dropping items.
     #[opaque]
     pub struct DropItemEvent<'a>(&'a mut DropItemAccess<'a>);
@@ -168,6 +173,17 @@ pub mod api {
         ) {
             host::swap_hands(self.host_mut(), priority, ignore_cancelled, callback, token);
         }
+        /// Subscribes to the completion of active item use.
+        pub fn subscribe_finish_use(
+            &mut self,
+            priority: crate::events::EventPriority,
+            ignore_cancelled: bool,
+            callback: extern "C" fn(FinishUseEvent<'_>, u64),
+            token: u64,
+        ) {
+            host::finish_use(self.host_mut(), priority, ignore_cancelled, callback, token);
+        }
+
         /// Subscribes to item drops.
         pub fn subscribe_drop_item(
             &mut self,
@@ -542,6 +558,41 @@ pub mod api {
         }
     }
 
+    impl<'a> FinishUseEvent<'a> {
+        /// Server owning the player.
+        #[must_use]
+        pub fn server(&self) -> Server<'a> {
+            Server::from_host(self.host().server())
+        }
+        /// Player completing the use.
+        #[must_use]
+        pub fn player(&self) -> PlayerId {
+            host::player_id(&self.host().event.player)
+        }
+        /// Hand holding the active item.
+        #[must_use]
+        pub fn hand(&self) -> Hand {
+            host::hand(self.host().event.hand)
+        }
+        /// Stack before native effects and consumption.
+        #[must_use]
+        pub fn item(&self) -> ItemSpec {
+            crate::host::items::to_spec(&self.host().event.item)
+        }
+        /// Whether native completion will be skipped.
+        #[must_use]
+        pub fn is_cancelled(&self) -> bool {
+            self.host().event.cancelled
+        }
+        /// Skips or restores native use effects and consumption.
+        pub fn set_cancelled(&mut self, cancelled: bool) {
+            let access = self.host_mut();
+            if access.writable() {
+                access.event.cancelled = cancelled;
+            }
+        }
+    }
+
     impl<'a> DropItemEvent<'a> {
         /// Dropping player.
         #[must_use]
@@ -708,6 +759,21 @@ pub mod api {
         #[must_use]
         pub fn slot(&self) -> i16 {
             self.host().event.slot
+        }
+        /// Physical player inventory index when the clicked slot belongs to the player.
+        /// Container slots, virtual slots and clicks outside the window have no index.
+        #[must_use]
+        pub fn player_slot(&self) -> StableOption<i32> {
+            self.host()
+                .event
+                .player_slot
+                .and_then(|index| i32::try_from(index).ok())
+                .into()
+        }
+        /// Cursor stack immediately before this click.
+        #[must_use]
+        pub fn carried_item(&self) -> ItemSpec {
+            crate::host::items::to_spec(&self.host().event.carried)
         }
         /// Mouse button or hotbar key.
         #[must_use]

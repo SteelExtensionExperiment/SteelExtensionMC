@@ -9,6 +9,21 @@ use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full
 use crate::world::{ExplosionInteraction, ExplosionOptions};
 
 #[test]
+fn custom_fuse_must_survive_native_tnt_persistence() {
+    let fixture = fresh_test_world("custom_tnt_fuse");
+    let world = &fixture.world;
+    let pos = BlockPos::new(8, 64, 8);
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+    let maximum = i32::from(i16::MAX);
+    assert!(TntBlock::spawn_primed(world, pos, None, maximum + 1).is_err());
+    let id = TntBlock::spawn_primed(world, pos, None, maximum).unwrap();
+    let entity = world.get_entity_by_id(id).expect("primed TNT");
+    let mut nbt = simdnbt::owned::NbtCompound::new();
+    entity.save_additional(&mut nbt);
+    assert_eq!(nbt.short("fuse"), Some(i16::MAX));
+}
+
+#[test]
 fn adventure_owner_primes_only_when_the_igniting_stack_can_break_tnt() {
     init_vanilla_registry();
     init_behaviors();

@@ -726,16 +726,7 @@ impl World {
                             MobEffectSyncPacket::Remove(packet) => player.send_packet(packet),
                         }
                     },
-                    equipment: |entity_id, packet: CSetEquipment| {
-                        let Ok(encoded) = EncodedPacket::from_bare(
-                            packet,
-                            self.compression,
-                            ConnectionProtocol::Play,
-                        ) else {
-                            return;
-                        };
-                        self.broadcast_to_entity_trackers_encoded(entity_id, encoded, None);
-                    },
+                    equipment: |_, packet: CSetEquipment| self.broadcast_equipment(packet),
                     passengers: |player_id, packet| {
                         if let Some(player) = self.players.get_by_entity_id(player_id) {
                             player.send_packet(packet);

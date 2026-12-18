@@ -1,27 +1,29 @@
 //! Conversion between [`ItemSpec`] and host item stacks, and inventory slot access.
+use simdnbt::owned::{NbtCompound, NbtTag};
+use stabby::{string::String as ApiString, vec::Vec as ApiVec};
+
+use steel_core::{
+    inventory::container::Container,
+    player::{
+        Player,
+        player_inventory::{PlayerInventory, Prediction},
+    },
+    server::Server as CoreServer,
+};
+use steel_registry::data_components::components::{CustomData, ItemEnchantments, ItemLore};
+use steel_registry::data_components::vanilla_components::{
+    CUSTOM_DATA, CUSTOM_NAME, ENCHANTMENT_GLINT_OVERRIDE, ENCHANTMENTS, LORE, UNBREAKABLE,
+};
+use steel_registry::item_stack::ItemStack;
+use steel_registry::{REGISTRY, Registry, RegistryExt};
+use steel_utils::Identifier;
+
 use super::{events::parse_text, players::find};
 use crate::{
     PlayerId,
-    items::{DataEntry, EnchantmentLevel, Glint, ItemSpec},
+    effects::Effect,
+    items::{DataEntry, EnchantmentLevel, ExchangeOutcome, ExchangeSlot, Glint, ItemSpec},
 };
-use simdnbt::owned::{NbtCompound, NbtTag};
-use stabby::{string::String as ApiString, vec::Vec as ApiVec};
-use steel_core::{
-    inventory::container::Container,
-    player::{Player, player_inventory::Prediction},
-    server::Server as CoreServer,
-};
-use steel_registry::{
-    REGISTRY, Registry, RegistryExt,
-    data_components::{
-        components::{CustomData, ItemEnchantments, ItemLore},
-        vanilla_components::{
-            CUSTOM_DATA, CUSTOM_NAME, ENCHANTMENT_GLINT_OVERRIDE, ENCHANTMENTS, LORE, UNBREAKABLE,
-        },
-    },
-    item_stack::ItemStack,
-};
-use steel_utils::Identifier;
 
 /// Compound inside `minecraft:custom_data` holding every extension's entries.
 const EXTENSION_DATA: &str = "steel_extensions";
@@ -234,6 +236,11 @@ pub(crate) fn give(server: &CoreServer, id: PlayerId, item: &ItemSpec) -> Result
     changed(&player);
     Ok(dropped)
 }
+
+mod exchange;
+pub(crate) use exchange::{
+    capture_slot, checked_stack, dyed, enchanted, exchange_inventory, with_effect,
+};
 
 pub(crate) fn set_item_data(
     server: &CoreServer,

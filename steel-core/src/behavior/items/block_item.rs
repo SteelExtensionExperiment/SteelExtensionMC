@@ -260,7 +260,6 @@ impl ItemBehavior for DoubleHighBlockItem {
 }
 
 /// Fires the block place event for player placements; returns whether a handler cancelled it.
-/// The caller's failure path resends the affected blocks and inventory to the client.
 fn fire_block_place(context: &BlockPlaceContext<'_>, state: BlockStateId) -> bool {
     let Some(events) = context.world.events() else {
         return false;
@@ -271,14 +270,20 @@ fn fire_block_place(context: &BlockPlaceContext<'_>, state: BlockStateId) -> boo
     let Some(player) = context.player().and_then(Player::shared_player) else {
         return false;
     };
+    let slot = player.inventory.lock().hand_slot_index(context.hand());
     let mut event = BlockPlaceEvent {
-        player,
+        player: Arc::clone(&player),
         world: Arc::clone(context.world),
         pos: context.place_pos(),
+        item: context.with_item(Clone::clone),
         state,
         against: context.hit_pos(),
         cancelled: false,
     };
     events.block_place.fire(&mut event);
+    if event.cancelled {
+        // The client has already consumed one item in this slot during placement prediction.
+        player.request_inventory_resync([slot]);
+    }
     event.cancelled
 }

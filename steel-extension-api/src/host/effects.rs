@@ -202,6 +202,12 @@ pub(crate) fn remove_effect(
     Ok(find(server, id)?.living().remove_mob_effect(effect))
 }
 
+pub(crate) fn has_effect(server: &CoreServer, id: PlayerId, effect: &str) -> Result<bool, String> {
+    Ok(find(server, id)?
+        .living()
+        .has_mob_effect(mob_effect(effect)?))
+}
+
 pub(crate) fn give_experience(
     server: &CoreServer,
     id: PlayerId,

@@ -37,6 +37,8 @@ pub struct BlockPlaceEvent {
     pub world: Arc<World>,
     /// Placement position.
     pub pos: BlockPos,
+    /// Stack used for the placement, including extension data.
+    pub item: steel_registry::item_stack::ItemStack,
     /// State to place.
     pub state: BlockStateId,
     /// Clicked block the placement is against.
@@ -46,6 +48,24 @@ pub struct BlockPlaceEvent {
 }
 
 impl Event for BlockPlaceEvent {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled
+    }
+}
+
+/// A filled bucket has resolved a valid destination and is about to empty there.
+pub struct BucketEmptyEvent {
+    /// Player using the bucket.
+    pub player: Arc<Player>,
+    /// Destination of the fluid, including waterlogging.
+    pub pos: BlockPos,
+    /// Fluid carried by the bucket.
+    pub fluid: steel_registry::fluid::FluidRef,
+    /// Keeps the bucket and the target unchanged.
+    pub cancelled: bool,
+}
+
+impl Event for BucketEmptyEvent {
     fn is_cancelled(&self) -> bool {
         self.cancelled
     }

@@ -1,13 +1,15 @@
 //! Entity events.
 
-use crate::server::Server;
-use glam::DVec3;
 use std::sync::Arc;
-use steel_utils::Identifier;
+
+use glam::DVec3;
 use uuid::Uuid;
+
+use steel_utils::Identifier;
 
 use super::Event;
 use crate::entity::Entity;
+use crate::server::Server;
 
 /// Copied identity of an entity involved in an event.
 #[derive(Debug, Clone)]
@@ -48,6 +50,8 @@ pub struct EntityDamageEvent {
     pub victim: EntityInfo,
     /// Entity responsible, such as a projectile's shooter.
     pub attacker: Option<EntityInfo>,
+    /// Immediate damage source, such as the projectile or primed TNT.
+    pub direct_entity: Option<EntityInfo>,
     /// Damage type key.
     pub cause: Identifier,
     /// Damage amount.

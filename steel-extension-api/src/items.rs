@@ -49,6 +49,30 @@ pub enum Glint {
     Off,
 }
 
+/// Result of an atomic exchange of inventory items.
+#[stabby::stabby]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExchangeOutcome {
+    /// The price was paid and the reward inserted.
+    Completed,
+    /// The player had too few items matching the price.
+    InsufficientItems,
+    /// The complete reward would not fit after payment.
+    InventoryFull,
+}
+
+/// Conditional replacement of an inventory slot. Both stacks retain their native components.
+#[stabby::stabby]
+pub struct ExchangeSlot {
+    /// Player inventory slot to replace.
+    pub slot: i32,
+    /// Exact native stack originally observed.
+    pub expected: crate::block_behavior::types::ItemStack,
+    /// New stack for this slot.
+    pub replacement: crate::block_behavior::types::ItemStack,
+}
+
 /// A description of an item stack.
 #[stabby::stabby]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,16 +217,87 @@ impl ItemSpec {
 #[stabby::host_api]
 /// Inventory bindings on `Server`.
 pub mod api {
-    use super::ItemSpec;
-    use crate::{ApiResult, PlayerId, Server};
     use stabby::str::Str;
     #[cfg(feature = "host")]
     use stabby::string::String as ApiString;
 
+    use super::{ExchangeOutcome, ExchangeSlot, ItemSpec};
     #[cfg(feature = "host")]
     use crate::host::items as host;
+    use crate::{ApiResult, PlayerId, Server};
+    use crate::{block_behavior::types::ItemStack, effects::Effect};
+
+    impl ItemStack {
+        /// Constructs an owned native stack with the requested components.
+        pub fn from_spec(spec: ItemSpec) -> ApiResult<Self> {
+            host::checked_stack(&spec)
+                .map(Self::from_host)
+                .map_err(ApiString::from)
+                .into()
+        }
+        /// Describes the public components of this stack for UI and extension rules.
+        #[must_use]
+        pub fn describe(&self) -> ItemSpec {
+            host::to_spec(self.host())
+        }
+        /// Copies all components and changes the count; zero creates an empty stack.
+        pub fn with_count(&self, count: i32) -> ApiResult<Self> {
+            let stack = self.host();
+            if count < 0 || count > stack.max_stack_size() || (stack.is_empty() && count > 0) {
+                return Err(ApiString::from("invalid stack count")).into();
+            }
+            Ok(Self::from_host(stack.copy_with_count(count))).into()
+        }
+        /// Returns a copy decorated with a vanilla dye color.
+        pub fn with_dye(&self, dye: Str<'_>) -> ApiResult<Self> {
+            host::dyed(self.host(), dye.as_str())
+                .map(Self::from_host)
+                .map_err(ApiString::from)
+                .into()
+        }
+        /// Returns a copy with this custom potion effect.
+        pub fn with_potion_effect(&self, effect: Effect) -> ApiResult<Self> {
+            host::with_effect(self.host(), &effect)
+                .map(Self::from_host)
+                .map_err(ApiString::from)
+                .into()
+        }
+        /// Returns a copy with an enchantment upgraded, preserving all other components.
+        pub fn with_enchantment(&self, key: Str<'_>, level: u32) -> ApiResult<Self> {
+            host::enchanted(self.host(), key.as_str(), level)
+                .map(Self::from_host)
+                .map_err(ApiString::from)
+                .into()
+        }
+    }
 
     impl<'a> Server<'a> {
+        /// Captures the full native stack for conditional edits.
+        pub fn capture_slot(&self, player: PlayerId, slot: i32) -> ApiResult<ItemStack> {
+            host::capture_slot(self.host(), player, slot)
+                .map(ItemStack::from_host)
+                .map_err(ApiString::from)
+                .into()
+        }
+        /// Removes a price, replaces exactly matching slots and inserts a reward atomically.
+        /// The price and reward can be empty. Payment slots cannot also be explicitly replaced.
+        pub fn exchange_inventory(
+            &self,
+            player: PlayerId,
+            cost: ItemStack,
+            reward: ItemStack,
+            slots: stabby::vec::Vec<ExchangeSlot>,
+        ) -> ApiResult<ExchangeOutcome> {
+            host::exchange_inventory(
+                self.host(),
+                player,
+                cost.into_host(),
+                reward.into_host(),
+                slots,
+            )
+            .map_err(ApiString::from)
+            .into()
+        }
         /// The stack in an inventory slot.
         pub fn slot(&self, player: PlayerId, slot: i32) -> ApiResult<ItemSpec> {
             host::slot(self.host(), player, slot)

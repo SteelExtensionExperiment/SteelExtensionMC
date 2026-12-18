@@ -49,6 +49,21 @@ use crate::{
 };
 
 #[test]
+fn failed_slot_edit_preserves_items_and_hand_identity() {
+    init_vanilla_registry();
+    let mut inventory = PlayerInventory::new();
+    inventory.set_item(0, ItemStack::new(&vanilla_items::DIAMOND_SWORD));
+    inventory.adopt_use_item(InteractionHand::MainHand);
+    let result = inventory.try_edit_slots(|staged| {
+        staged.set_item(0, ItemStack::new(&vanilla_items::IRON_SWORD));
+        Err("cancel")
+    });
+    assert!(result.is_err());
+    assert!(inventory.get_item(0).is(&vanilla_items::DIAMOND_SWORD));
+    assert!(inventory.holds_use_item(InteractionHand::MainHand));
+}
+
+#[test]
 fn death_drops_destroy_vanishing_items() {
     init_vanilla_registry();
     let mut inventory = PlayerInventory::new();
@@ -1293,6 +1308,53 @@ fn menu_tick_hook_can_close_the_current_menu() {
     player.tick_open_menu();
 
     assert!(!player.has_container_open());
+}
+
+#[test]
+fn inventory_click_listener_can_sync_the_player_inventory() {
+    use crate::extension::{EventHandler, EventPriority, Extensions, events::InventoryClickEvent};
+    struct SyncInventory;
+    impl EventHandler<InventoryClickEvent> for SyncInventory {
+        fn handle(&self, event: &mut InventoryClickEvent, _: EventPriority) {
+            assert_eq!(event.player_slot, Some(0));
+            assert!(event.player.inventory_menu.try_lock().is_some());
+            event
+                .player
+                .inventory
+                .lock()
+                .set_item(0, ItemStack::new(&vanilla_items::DIAMOND));
+            event.player.broadcast_inventory_changes();
+            event.cancelled = true;
+        }
+    }
+
+    init_vanilla_registry();
+    let fixture = crate::test_support::fresh_test_world("inventory_click_sync");
+    let player = test_player(Arc::clone(&fixture.world));
+    assert!(fixture.world.players.insert(Arc::clone(&player)));
+    let mut extensions = Extensions::default();
+    extensions.hooks.events.inventory_click.subscribe(
+        EventPriority::Normal,
+        false,
+        Box::new(SyncInventory),
+    );
+    assert!(fixture.world.extensions.set(Arc::new(extensions)).is_ok());
+    player.handle_container_click(SContainerClick {
+        container_id: 0,
+        state_id: 0,
+        slot_num: 36,
+        button_num: 0,
+        click_type: ClickType::Pickup,
+        changed_slots: FxHashMap::default(),
+        carried_item: HashedStack::Empty,
+    });
+    assert!(
+        player
+            .inventory
+            .lock()
+            .get_item(0)
+            .is(&vanilla_items::DIAMOND)
+    );
 }
 
 #[test]

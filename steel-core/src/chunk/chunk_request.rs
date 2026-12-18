@@ -34,6 +34,8 @@ pub enum ChunkTicketKind {
     Pregen,
     /// Generic command-owned chunk request.
     Command,
+    /// Chunks leased by a server extension.
+    Extension,
     /// Chunks loaded while preparing a portal destination.
     Portal,
 }

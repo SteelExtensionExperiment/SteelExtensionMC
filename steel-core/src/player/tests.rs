@@ -1844,6 +1844,156 @@ fn extra_items_created_on_use_are_dropped_when_inventory_is_full() {
     assert!(item.item().is(&vanilla_items::GLASS_BOTTLE));
 }
 
+#[test]
+fn cancelled_survival_block_placement_resends_the_predicted_inventory_slot() {
+    use steel_protocol::packets::game::SUseItemOn;
+    use steel_registry::packets::play::C_SET_PLAYER_INVENTORY;
+
+    use crate::behavior::BlockHitResult;
+    use crate::extension::{EventHandler, EventPriority, Extensions, events::BlockPlaceEvent};
+    use crate::player::player_inventory::PlayerInventory;
+
+    struct CancelPlacement;
+    impl EventHandler<BlockPlaceEvent> for CancelPlacement {
+        fn handle(&self, event: &mut BlockPlaceEvent, _: EventPriority) {
+            event.cancelled = true;
+            // The client predicted the placement with the originally selected slot.
+            event.player.inventory.lock().set_selected_slot(0);
+        }
+    }
+
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_test_world("cancelled_placement_prediction");
+    let world = &fixture.world;
+    let support = BlockPos::new(8, 64, 8);
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(support));
+    world.set_block(
+        support,
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_KNOWN_SHAPE,
+    );
+    let packets = Arc::new(SyncMutex::new(Vec::new()));
+    let player = TestPlayerBuilder::new(Arc::clone(world), "Builder", 1)
+        .connection(Arc::new(PlayerConnection::Other(Box::new(
+            RecordingConnection {
+                sent_packets: Arc::clone(&packets),
+                closed: AtomicBool::new(false),
+            },
+        ))))
+        .build();
+    player.snap_to(support.get_center() + DVec3::new(2.0, 0.0, 0.0), 0.0, 0.0);
+    player.restore_game_modes(GameType::Survival, None);
+    player.set_client_loaded(true);
+    assert!(world.players.insert(Arc::clone(&player)));
+    let mut extensions = Extensions::default();
+    extensions.hooks.events.block_place.subscribe(
+        EventPriority::Normal,
+        false,
+        Box::new(CancelPlacement),
+    );
+    assert!(world.extensions.set(Arc::new(extensions)).is_ok());
+
+    const SELECTED: u8 = 5;
+    for (hand, slot, count, sequence) in [
+        (InteractionHand::MainHand, usize::from(SELECTED), 7, 1),
+        (
+            InteractionHand::OffHand,
+            PlayerInventory::SLOT_OFFHAND,
+            3,
+            2,
+        ),
+    ] {
+        let stack = ItemStack::with_count(&vanilla_items::RED_WOOL, count);
+        {
+            let mut inventory = player.inventory.lock();
+            inventory.set_selected_slot(SELECTED);
+            inventory.set_item_in_hand(hand, stack.clone());
+        }
+        packets.lock().clear();
+        player.handle_use_item_on(SUseItemOn {
+            hand,
+            block_hit: BlockHitResult {
+                location: support.get_center() + 0.5 * DVec3::Y,
+                direction: Direction::Up,
+                block_pos: support,
+                miss: false,
+                inside: false,
+                world_border_hit: false,
+            },
+            sequence,
+        });
+        assert_eq!(
+            world.get_block_state(support.above()),
+            vanilla_blocks::AIR.default_state()
+        );
+        assert_eq!(player.inventory.lock().get_item(slot), &stack);
+        Arc::clone(&player).tick();
+        let corrections: Vec<_> = packets
+            .lock()
+            .iter()
+            .filter_map(|packet| {
+                let mut cursor = Cursor::new(packet.encoded_data.as_slice());
+                let _length = VarInt::read(&mut cursor).unwrap();
+                (VarInt::read(&mut cursor).unwrap().0 == C_SET_PLAYER_INVENTORY).then(|| {
+                    (
+                        VarInt::read(&mut cursor).unwrap().0,
+                        ItemStack::read(&mut cursor).unwrap(),
+                    )
+                })
+            })
+            .collect();
+        assert_eq!(corrections, [(i32::try_from(slot).unwrap(), stack)]);
+    }
+}
+
+#[test]
+fn finish_use_listener_replacing_the_hand_preserves_the_new_stack() {
+    use crate::extension::{EventHandler, EventPriority, Extensions, events::PlayerFinishUseEvent};
+    struct ReplaceHand;
+    impl EventHandler<PlayerFinishUseEvent> for ReplaceHand {
+        fn handle(&self, event: &mut PlayerFinishUseEvent, _: EventPriority) {
+            event
+                .player
+                .inventory
+                .lock()
+                .set_item_in_hand(event.hand, ItemStack::new(&vanilla_items::DIAMOND));
+        }
+    }
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_test_world("finish_use_replaces_hand");
+    let player = test_player(Arc::clone(&fixture.world));
+    assert!(fixture.world.players.insert(Arc::clone(&player)));
+    let mut extensions = Extensions::default();
+    extensions.hooks.events.finish_use.subscribe(
+        EventPriority::Normal,
+        false,
+        Box::new(ReplaceHand),
+    );
+    assert!(fixture.world.extensions.set(Arc::new(extensions)).is_ok());
+    player.inventory.lock().set_item_in_hand(
+        InteractionHand::MainHand,
+        ItemStack::new(&vanilla_items::HONEY_BOTTLE),
+    );
+    player.start_using_item(InteractionHand::MainHand);
+    let ticks = player
+        .living_base
+        .active_item_use()
+        .expect("honey bottle use should start")
+        .remaining_ticks();
+    for _ in 0..ticks {
+        player.tick_active_item_use();
+    }
+    assert!(
+        player
+            .inventory
+            .lock()
+            .get_item_in_hand(InteractionHand::MainHand)
+            .is(&vanilla_items::DIAMOND)
+    );
+}
+
 /// Regression test: drinking a honey bottle from a full inventory, through
 /// the real tick loop, must not lose the glass bottle remainder to the
 /// emptied hand slot being seen as free room and then overwritten.

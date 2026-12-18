@@ -235,15 +235,15 @@ impl CombatProfile {
 #[stabby::host_api]
 /// Player bindings on `Server`.
 pub mod api {
-    use super::{CombatProfile, MetadataValue, PermissionValue, Uuid};
-    use crate::events::Location;
-    use crate::{ApiResult, GameMode, PlayerId, Server};
     use stabby::{
         option::Option as StableOption, str::Str, string::String as ApiString, vec::Vec as ApiVec,
     };
 
+    use super::{CombatProfile, MetadataValue, PermissionValue, Uuid};
+    use crate::events::Location;
     #[cfg(feature = "host")]
     use crate::host::players as host;
+    use crate::{ApiResult, GameMode, PlayerId, Server};
 
     impl<'a> Server<'a> {
         /// Finds an online player by name, ignoring case.
@@ -282,6 +282,22 @@ pub mod api {
             host::with_player(self.host(), player, |p| {
                 crate::host::events::player_location(p)
             })
+            .map_err(ApiString::from)
+            .into()
+        }
+
+        /// Limits who can see this player's equipped armor within their current world.
+        /// `None` restores ordinary visibility. New trackers obey the same rule.
+        pub fn set_armor_viewers(
+            &self,
+            player: PlayerId,
+            viewers: StableOption<ApiVec<Uuid>>,
+        ) -> ApiResult<()> {
+            host::set_armor_viewers(
+                self.host(),
+                player,
+                viewers.as_ref().map(|ids| ids.as_slice()),
+            )
             .map_err(ApiString::from)
             .into()
         }
